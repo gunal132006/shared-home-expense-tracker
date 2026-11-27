@@ -676,7 +676,7 @@ app.put('/api/expenses/:id', requireHouseholdAuth, async (req, res) => {
     const { cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, month, year, cleanNotes } = validated;
 
     const result = await db.query(
-      "UPDATE expenses SET item_name = $1, amount = $2, member_name = $3, member_id = $4, purchase_date = $5, notes = $6, month = $7, year = $8 WHERE id = $9 RETURNING id",
+      "UPDATE expenses SET item_name = $1, amount = $2, member_name = $3, member_id = $4, purchase_date = $5, notes = $6, month = $7, year = $8 WHERE id = $9 RETURNING *",
       [cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, cleanNotes, month, year, expenseId]
     );
 
@@ -684,7 +684,7 @@ app.put('/api/expenses/:id', requireHouseholdAuth, async (req, res) => {
       return res.status(404).json({ error: 'Expense not found.' });
     }
 
-    res.json({ success: true });
+    res.json({ success: true, expense: result.rows[0] });
   } catch (error) {
     console.error('Failed to update expense:', error);
     res.status(500).json({ error: 'Failed to update expense' });

@@ -1,15 +1,20 @@
+import { useState } from 'react';
 import axios from 'axios';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Download } from 'lucide-react';
 import { format } from 'date-fns';
+import toast from 'react-hot-toast';
 import { useMember } from '../context/MemberContext';
 import { useMonth } from '../context/MonthContext';
 import AnimatedNumber from '../components/AnimatedNumber';
 import MonthSelector from '../components/MonthSelector';
+import { triggerHaptic } from '../utils/haptics';
+import { exportMonthlyPdf } from '../utils/pdfExport';
 
 export default function Settlement() {
   const { activeMember } = useMember();
   const { activeMonth, activeYear } = useMonth();
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const { data: report, isLoading: loading } = useQuery({
     queryKey: ['settlement', activeMonth, activeYear],
@@ -47,6 +52,28 @@ export default function Settlement() {
   const rentPerPerson = Number(report.rentPerPerson !== undefined ? report.rentPerPerson : (report.perPersonShare || 0));
   const sharedPerPerson = Number(report.sharedPerPerson || 0);
 
+  const handleExportPdf = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    triggerHaptic('light');
+    try {
+      const expRes = await axios.get(`/api/expenses?month=${activeMonth}&year=${activeYear}`);
+      await exportMonthlyPdf({
+        month: activeMonth,
+        year: activeYear,
+        expenses: expRes.data,
+        settlement: report,
+      });
+      triggerHaptic('success');
+      toast.success('PDF report downloaded');
+    } catch {
+      triggerHaptic('error');
+      toast.error('Failed to export PDF report');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   return (
     <div className="px-5 pt-4 pb-12">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
@@ -56,7 +83,19 @@ export default function Settlement() {
           </p>
           <h1 className="text-3xl font-black text-apple-text tracking-tight mt-1">Settlement</h1>
         </div>
-        <MonthSelector className="self-start sm:self-auto" />
+        <div className="flex items-center gap-2.5 flex-wrap self-start sm:self-auto">
+          <MonthSelector />
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={isExportingPdf}
+            aria-label="Export monthly PDF report"
+            className="min-h-[44px] px-4 rounded-full bg-apple-card border border-apple-border/60 shadow-sm text-apple-blue font-bold text-xs flex items-center gap-1.5 active:scale-95 transition-all disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
+          >
+            <Download size={16} strokeWidth={2.5} aria-hidden="true" />
+            <span>{isExportingPdf ? 'Exporting...' : 'PDF'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Separated Monthly Rent & Shared Expenses Summaries */}
