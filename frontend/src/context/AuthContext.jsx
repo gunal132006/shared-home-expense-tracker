@@ -1,12 +1,13 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { useQueryClient } from '@tanstack/react-query';
 
 const AuthContext = createContext();
 
 const TOKEN_KEY = 'homesplit_auth_token';
 const EXP_KEY = 'homesplit_auth_exp';
 
-function readStoredToken() {
+export function readStoredToken() {
   try {
     const token = localStorage.getItem(TOKEN_KEY);
     const exp = Number(localStorage.getItem(EXP_KEY) || 0);
@@ -21,12 +22,23 @@ function readStoredToken() {
   }
 }
 
+// Register request interceptor at module load so even initial mount queries include the Bearer token
+axios.interceptors.request.use((config) => {
+  const currentToken = readStoredToken();
+  if (currentToken) {
+    config.headers = config.headers || {};
+    config.headers.Authorization = `Bearer ${currentToken}`;
+  }
+  return config;
+});
+
 export function AuthProvider({ children }) {
+  const queryClient = useQueryClient();
   const [token, setToken] = useState(() => readStoredToken());
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [pinPromptReason, setPinPromptReason] = useState('');
 
-  const clearSession = useCallback(() => {
+  const clearSession = useCallback((reopenModal = false) => {
     try {
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(EXP_KEY);
@@ -34,7 +46,12 @@ export function AuthProvider({ children }) {
       // Ignore storage errors
     }
     setToken(null);
-  }, []);
+    queryClient.clear();
+    if (reopenModal) {
+      setPinPromptReason('Enter Household PIN to unlock HomeSplit.');
+      setIsPinModalOpen(true);
+    }
+  }, [queryClient]);
 
   const saveSession = useCallback((newToken, expiresAt) => {
     try {
@@ -46,9 +63,11 @@ export function AuthProvider({ children }) {
     setToken(newToken);
     setIsPinModalOpen(false);
     setPinPromptReason('');
-  }, []);
+    // Immediately refetch all protected queries once unlocked
+    queryClient.invalidateQueries();
+  }, [queryClient]);
 
-  const openPinModal = useCallback((reason = 'Enter Household PIN to unlock changes') => {
+  const openPinModal = useCallback((reason = 'Enter Household PIN to unlock HomeSplit') => {
     setPinPromptReason(reason);
     setIsPinModalOpen(true);
   }, []);
@@ -59,23 +78,20 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    const reqInterceptor = axios.interceptors.request.use((config) => {
-      const currentToken = readStoredToken();
-      if (currentToken) {
-        config.headers = config.headers || {};
-        config.headers.Authorization = `Bearer ${currentToken}`;
-      }
-      return config;
-    });
-
     const resInterceptor = axios.interceptors.response.use(
       (response) => response,
       (error) => {
         const status = error?.response?.status;
         const url = error?.config?.url || '';
         if ((status === 401 || status === 403) && !url.includes('/api/auth/verify')) {
-          clearSession();
-          setPinPromptReason(error?.response?.data?.error || 'Session locked. Enter Household PIN to continue.');
+          try {
+            localStorage.removeItem(TOKEN_KEY);
+            localStorage.removeItem(EXP_KEY);
+          } catch (_e) {
+            // Ignore storage errors
+          }
+          setToken(null);
+          setPinPromptReason(error?.response?.data?.error || 'Enter Household PIN to unlock HomeSplit.');
           setIsPinModalOpen(true);
         }
         return Promise.reject(error);
@@ -83,10 +99,9 @@ export function AuthProvider({ children }) {
     );
 
     return () => {
-      axios.interceptors.request.eject(reqInterceptor);
       axios.interceptors.response.eject(resInterceptor);
     };
-  }, [clearSession]);
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -98,7 +113,7 @@ export function AuthProvider({ children }) {
         openPinModal,
         closePinModal,
         saveSession,
-        lockSession: clearSession,
+        lockSession: () => clearSession(true),
       }}
     >
       {children}

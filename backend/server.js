@@ -195,8 +195,8 @@ async function getArchivedMembers() {
   }
 }
 
-// Members API Endpoints
-app.get('/api/members', async (req, res) => {
+// Members API Endpoints (Protected)
+app.get('/api/members', requireHouseholdAuth, async (req, res) => {
   try {
     const { status, format } = req.query;
     let members;
@@ -218,7 +218,7 @@ app.get('/api/members', async (req, res) => {
   }
 });
 
-app.get('/api/members/active', async (req, res) => {
+app.get('/api/members/active', requireHouseholdAuth, async (req, res) => {
   try {
     const { format } = req.query;
     const members = await getActiveMembers();
@@ -232,7 +232,7 @@ app.get('/api/members/active', async (req, res) => {
   }
 });
 
-app.get('/api/members/archived', async (req, res) => {
+app.get('/api/members/archived', requireHouseholdAuth, async (req, res) => {
   try {
     const members = await getArchivedMembers();
     res.json(members);
@@ -462,7 +462,7 @@ async function getMonthlyRent() {
 }
 
 // Settings API
-app.get('/api/settings', async (req, res) => {
+app.get('/api/settings', requireHouseholdAuth, async (req, res) => {
   try {
     const rent = await getMonthlyRent();
     res.json({ monthly_rent: rent });
@@ -549,7 +549,7 @@ async function validateExpensePayload(body) {
 }
 
 // Expenses API
-app.get('/api/expenses', async (req, res) => {
+app.get('/api/expenses', requireHouseholdAuth, async (req, res) => {
   const { month, year, limit, offset } = req.query;
 
   let parsedMonth = null;
@@ -710,7 +710,7 @@ app.delete('/api/expenses/:id', requireHouseholdAuth, async (req, res) => {
 });
 
 // Settlement API
-app.get('/api/reports/settlement', async (req, res) => {
+app.get('/api/reports/settlement', requireHouseholdAuth, async (req, res) => {
   const { month, year } = req.query;
   const targetMonth = month ? parseInt(month, 10) : (new Date().getMonth() + 1);
   const targetYear = year ? parseInt(year, 10) : new Date().getFullYear();
@@ -856,7 +856,7 @@ app.get('/api/reports/settlement', async (req, res) => {
 });
 
 // Member Dashboard Stats API
-app.get('/api/reports/dashboard/:memberId', async (req, res) => {
+app.get('/api/reports/dashboard/:memberId', requireHouseholdAuth, async (req, res) => {
   const memberId = req.params.memberId;
   const { month, year } = req.query;
   const targetMonth = month ? parseInt(month, 10) : (new Date().getMonth() + 1);
@@ -965,7 +965,7 @@ app.get('/api/reports/dashboard/:memberId', async (req, res) => {
 });
 
 // Monthly Analytics API
-app.get('/api/reports/monthly-analytics', async (req, res) => {
+app.get('/api/reports/monthly-analytics', requireHouseholdAuth, async (req, res) => {
   const { month, year, member, category } = req.query;
   const targetMonth = month ? parseInt(month) : (new Date().getMonth() + 1);
   const targetYear = year ? parseInt(year) : new Date().getFullYear();

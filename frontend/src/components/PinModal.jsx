@@ -29,7 +29,7 @@ export default function PinModal() {
       saveSession(res.data.token, res.data.expiresAt);
       setPin('');
       triggerHaptic('success');
-      toast.success('Household unlocked! Please retry your action.');
+      toast.success('Household unlocked!');
     } catch (err) {
       triggerHaptic('error');
       const msg = err?.response?.data?.error || 'Verification failed. Please try again.';

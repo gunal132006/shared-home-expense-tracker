@@ -7,12 +7,14 @@ import { format } from 'date-fns';
 import { X } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useMember } from '../context/MemberContext';
+import { useAuth } from '../context/AuthContext';
 import { triggerHaptic } from '../utils/haptics';
 
 export default function AddExpense() {
   const navigate = useNavigate();
   const { isDarkMode } = useTheme();
   const { activeMember } = useMember();
+  const { isUnlocked } = useAuth();
   const amountInputRef = useRef(null);
   
   const [formData, setFormData] = useState({
@@ -45,7 +47,7 @@ export default function AddExpense() {
       }
     };
     fetchMembers();
-  }, [activeMember]);
+  }, [activeMember, isUnlocked]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;

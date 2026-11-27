@@ -148,7 +148,7 @@ describe('Phase 1: Settlement, Security, CORS, Notifications & Validation', () =
 
   it('Settlement: 8 active + 1 archived, zero expenses -> zero shared suggestions, rent tracked separately', async () => {
     mockDb.reset();
-    const res = await req('GET', '/api/reports/settlement?month=11&year=2026');
+    const res = await req('GET', '/api/reports/settlement?month=11&year=2026', null, { Authorization: `Bearer ${authToken}` });
     assert.strictEqual(res.status, 200);
     assert.strictEqual(res.body.monthlyRent, 17380);
     assert.strictEqual(res.body.totalSharedExpense, 0);
@@ -172,7 +172,7 @@ describe('Phase 1: Settlement, Security, CORS, Notifications & Validation', () =
     await req('POST', '/api/expenses', { item_name: 'Tea', amount: 50, member_name: 'Hemu', purchase_date: '2026-11-16' }, authHeaders);
     // Vishnu spent 0
 
-    const res = await req('GET', '/api/reports/settlement?month=11&year=2026');
+    const res = await req('GET', '/api/reports/settlement?month=11&year=2026', null, authHeaders);
     assert.strictEqual(res.status, 200);
     assert.strictEqual(res.body.totalSharedExpense, 8090);
     assert.ok(res.body.suggestions.length > 0, 'Must generate P2P suggestions even when rent > shared expenses');
@@ -181,12 +181,43 @@ describe('Phase 1: Settlement, Security, CORS, Notifications & Validation', () =
     assert.ok(Math.abs(netSum) < 0.01, `Net shared balance must sum to 0, got ${netSum}`);
   });
 
-  it('Security: mutating endpoints reject missing (401) and tampered (403) tokens', async () => {
+  it('Security: public endpoints remain open, ALL private GET & mutating endpoints reject missing/tampered/expired tokens', async () => {
+    // Public endpoints
+    assert.strictEqual((await req('GET', '/api/health')).status, 200);
+    const statusRes = await req('GET', '/api/auth/status');
+    assert.strictEqual(statusRes.status, 200);
+    assert.strictEqual(statusRes.body.authRequired, true);
+    assert.strictEqual((await req('GET', '/api/notifications/vapidPublicKey')).status, 200);
+
+    // Private GET endpoints without token -> 401
+    const privateGets = [
+      '/api/members',
+      '/api/members/active',
+      '/api/members/archived',
+      '/api/settings',
+      '/api/expenses',
+      '/api/reports/settlement?month=11&year=2026',
+      '/api/reports/dashboard/Gunal?month=11&year=2026',
+      '/api/reports/monthly-analytics?month=11&year=2026',
+    ];
+    for (const ep of privateGets) {
+      const r = await req('GET', ep);
+      assert.strictEqual(r.status, 401, `Expected 401 for unauthenticated ${ep}, got ${r.status}`);
+    }
+
+    // Mutating endpoints without token / tampered token
     const noAuth = await req('POST', '/api/expenses', { item_name: 'Test', amount: 100, member_name: 'Gunal', purchase_date: '2026-11-10' });
     assert.strictEqual(noAuth.status, 401);
 
     const badAuth = await req('DELETE', '/api/expenses/1', null, { Authorization: 'Bearer invalid.token' });
     assert.strictEqual(badAuth.status, 403);
+
+    // Expired token -> 401
+    const crypto = require('crypto');
+    const expiredPayload = Buffer.from(JSON.stringify({ scope: 'household', iat: Date.now() - 10000, exp: Date.now() - 1000 })).toString('base64url');
+    const expiredSig = crypto.createHmac('sha256', process.env.AUTH_SECRET).update(expiredPayload).digest('base64url');
+    const expiredRes = await req('GET', '/api/expenses', null, { Authorization: `Bearer ${expiredPayload}.${expiredSig}` });
+    assert.strictEqual(expiredRes.status, 401);
 
     const badPin = await req('POST', '/api/auth/verify', { pin: '0000' });
     assert.strictEqual(badPin.status, 401);
@@ -212,7 +243,7 @@ describe('Phase 1: Settlement, Security, CORS, Notifications & Validation', () =
     const badRent = await req('PUT', '/api/settings', { monthly_rent: 'abc' }, authHeaders);
     assert.strictEqual(badRent.status, 400);
 
-    const badLimit = await req('GET', '/api/expenses?limit=abc');
+    const badLimit = await req('GET', '/api/expenses?limit=abc', null, authHeaders);
     assert.strictEqual(badLimit.status, 400);
 
     const notFoundDel = await req('DELETE', '/api/expenses/999999', null, authHeaders);
@@ -229,5 +260,15 @@ describe('Phase 1: Settlement, Security, CORS, Notifications & Validation', () =
       subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'key1', auth: 'key2' } }
     }, authHeaders);
     assert.strictEqual(okSub.status, 201);
+  });
+
+  it('Security: repeated failed PIN attempts are rate-limited (429)', async () => {
+    let lastStatus = 0;
+    for (let i = 0; i < 12; i++) {
+      const r = await req('POST', '/api/auth/verify', { pin: 'wrong-pin' });
+      lastStatus = r.status;
+      if (lastStatus === 429) break;
+    }
+    assert.strictEqual(lastStatus, 429);
   });
 });
