@@ -720,16 +720,16 @@ app.get('/api/reports/settlement', requireHouseholdAuth, async (req, res) => {
   }
 
   try {
-    // Fetch rent, expenses, and members in parallel
-    const [rent, expensesRes, allMembers, activeMembers] = await Promise.all([
+    // Fetch rent, expenses, and all members in parallel (derive activeMembers in memory to avoid duplicate DB query)
+    const [rent, expensesRes, allMembers] = await Promise.all([
       getMonthlyRent(),
       db.query(
         "SELECT * FROM expenses WHERE month = $1 AND year = $2",
         [targetMonth, targetYear]
       ),
       getAllMembers(),
-      getActiveMembers()
     ]);
+    const activeMembers = allMembers.filter(m => m.status === 'active');
     const expenses = expensesRes.rows;
 
     const now = new Date();
@@ -867,15 +867,15 @@ app.get('/api/reports/dashboard/:memberId', requireHouseholdAuth, async (req, re
   }
   
   try {
-    const [rent, expensesRes, allMembers, activeMembers] = await Promise.all([
+    const [rent, expensesRes, allMembers] = await Promise.all([
       getMonthlyRent(),
       db.query(
         "SELECT * FROM expenses WHERE month = $1 AND year = $2 ORDER BY purchase_date DESC",
         [targetMonth, targetYear]
       ),
       getAllMembers(),
-      getActiveMembers()
     ]);
+    const activeMembers = allMembers.filter(m => m.status === 'active');
     const expenses = expensesRes.rows;
 
     const now = new Date();

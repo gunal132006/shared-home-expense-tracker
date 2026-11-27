@@ -16,7 +16,7 @@ export default function Settlement() {
   const { activeMonth, activeYear } = useMonth();
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  const { data: report, isLoading: loading } = useQuery({
+  const { data: report, isLoading: loading, isError, refetch } = useQuery({
     queryKey: ['settlement', activeMonth, activeYear],
     queryFn: async () => {
       const res = await axios.get(`/api/reports/settlement?month=${activeMonth}&year=${activeYear}`);
@@ -24,6 +24,27 @@ export default function Settlement() {
     },
     enabled: !!activeMonth && !!activeYear
   });
+
+  if (isError && !report) {
+    return (
+      <div className="px-5 pt-6 pb-12">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+          <h1 className="text-3xl font-black text-apple-text tracking-tight">Settlement</h1>
+          <MonthSelector className="self-start sm:self-auto" />
+        </div>
+        <div className="apple-card text-center py-10 space-y-4">
+          <p className="text-sm font-semibold text-apple-textMuted">Unable to load settlement data right now.</p>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="apple-btn-primary max-w-[180px] mx-auto min-h-[44px] !py-2.5 !text-sm"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (loading || !report) {
     return (

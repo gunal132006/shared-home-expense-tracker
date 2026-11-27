@@ -1,7 +1,21 @@
-import { precacheAndRoute } from 'workbox-precaching';
+import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
+
+// Clean up outdated precache entries from older versions
+cleanupOutdatedCaches();
 
 // Precache everything injected by Vite
 precacheAndRoute(self.__WB_MANIFEST);
+
+// Activate updated Service Worker only when requested by the app (prevents interrupting active forms)
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
 
 // Ensure all financial API calls always bypass Service Worker caching completely
 self.addEventListener('fetch', function (event) {

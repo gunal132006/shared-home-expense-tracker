@@ -9,6 +9,8 @@ import { MonthProvider } from './context/MonthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import PinModal from './components/PinModal';
+import SwUpdatePrompt from './components/SwUpdatePrompt';
+import OfflineBanner from './components/OfflineBanner';
 import { checkAndRecoverSubscription } from './utils/push';
 import { triggerHaptic } from './utils/haptics';
 import DashboardSkeleton from './components/DashboardSkeleton';
@@ -46,7 +48,7 @@ focusManager.setEventListener((handleFocus) => {
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 0, // Mark data as stale immediately so background revalidation always fetches fresh server data
+      staleTime: 1000 * 10, // 10s fresh window avoids redundant refetches during rapid page switches
       gcTime: 1000 * 60 * 30, // 30 minutes garbage collection retention for instant transitions
       refetchOnWindowFocus: 'always', // Revalidate whenever app becomes active/focused
       refetchOnReconnect: 'always', // Revalidate as soon as network returns
@@ -63,6 +65,7 @@ function CrossDeviceSync() {
       queryClient.invalidateQueries({ queryKey: ['settlement'] });
       queryClient.invalidateQueries({ queryKey: ['monthly-analytics'] });
       queryClient.invalidateQueries({ queryKey: ['members'] });
+      queryClient.invalidateQueries({ queryKey: ['settings'] });
     };
 
     // 1. Service Worker push / notification-click broadcast
@@ -308,6 +311,8 @@ function App() {
                     duration: 3000
                   }} />
                   <PinModal />
+                  <SwUpdatePrompt />
+                  <OfflineBanner />
                   <TopMemberSelector />
                   <main ref={scrollContainerRef} className="flex-1 overflow-y-auto pb-36">
                     <Suspense fallback={<DashboardSkeleton />}>

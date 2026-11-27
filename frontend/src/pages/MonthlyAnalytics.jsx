@@ -12,7 +12,7 @@ import Insights from '../components/analytics/Insights';
 export default function MonthlyAnalytics() {
   const { activeMonth, activeYear } = useMonth();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['monthly-analytics', activeMonth, activeYear],
     queryFn: async () => {
       const response = await axios.get(`/api/reports/monthly-analytics?month=${activeMonth}&year=${activeYear}`);
@@ -20,6 +20,24 @@ export default function MonthlyAnalytics() {
     },
     enabled: !!activeMonth && !!activeYear
   });
+
+  if (isError && !data) {
+    return (
+      <div className="px-5 pt-4 pb-12">
+        <AnalyticsHeader activeMonth={activeMonth} activeYear={activeYear} />
+        <div className="apple-card text-center py-10 space-y-4">
+          <p className="text-sm font-semibold text-apple-textMuted">Unable to load monthly analytics right now.</p>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="apple-btn-primary max-w-[180px] mx-auto min-h-[44px] !py-2.5 !text-sm"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading || !data) {
     return (

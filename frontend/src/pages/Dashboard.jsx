@@ -42,7 +42,8 @@ export default function Dashboard() {
       }
     },
     initialDataUpdatedAt: 0,
-    refetchInterval: 15000,
+    refetchInterval: 60000,
+    refetchIntervalInBackground: false,
     enabled: !!activeMember && !!activeMonth && !!activeYear
   });
 
