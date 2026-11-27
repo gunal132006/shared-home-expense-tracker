@@ -35,13 +35,17 @@ export default function MonthlyAnalytics() {
   const { expenses, totalAmount } = data;
 
   return (
-    <div className="px-5 pt-6 pb-12">
+    <div className="px-5 pt-4 pb-12">
       <AnalyticsHeader activeMonth={activeMonth} activeYear={activeYear} />
       <MonthlySummary expenses={expenses} totalAmount={totalAmount} />
-      <SpendingTrendChart expenses={expenses} activeMonth={activeMonth} activeYear={activeYear} />
-      <MemberContributionChart expenses={expenses} totalAmount={totalAmount} />
-      <TopExpenses expenses={expenses} />
-      <Insights expenses={expenses} totalAmount={totalAmount} activeMonth={activeMonth} activeYear={activeYear} />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <SpendingTrendChart expenses={expenses} activeMonth={activeMonth} activeYear={activeYear} />
+        <MemberContributionChart expenses={expenses} totalAmount={totalAmount} />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <TopExpenses expenses={expenses} />
+        <Insights expenses={expenses} totalAmount={totalAmount} activeMonth={activeMonth} activeYear={activeYear} />
+      </div>
     </div>
   );
 }

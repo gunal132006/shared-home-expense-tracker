@@ -42,7 +42,7 @@ export default function AddExpense() {
           const defaultName = (activeMember && list.includes(activeMember)) ? activeMember : list[0];
           setFormData(prev => ({ ...prev, member_name: defaultName }));
         }
-      } catch (error) {
+      } catch {
         toast.error('Failed to load members');
       }
     };
@@ -58,9 +58,10 @@ export default function AddExpense() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.item_name || !formData.amount || !formData.member_name) {
+    const parsedAmount = Number(formData.amount);
+    if (!formData.item_name.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !formData.member_name) {
       triggerHaptic('error');
-      toast.error('Please fill required fields');
+      toast.error('Please enter a valid item name, payer, and amount > 0');
       return;
     }
     
@@ -81,12 +82,12 @@ export default function AddExpense() {
           bc.postMessage({ type: 'EXPENSE_MUTATED' });
           bc.close();
         }
-      } catch (_e) {
+      } catch {
         // Ignore BroadcastChannel errors
       }
 
       navigate(-1);
-    } catch (error) {
+    } catch {
       triggerHaptic('error');
       toast.error('Failed to add expense');
     } finally {
@@ -97,33 +98,38 @@ export default function AddExpense() {
   return (
     <div className="fixed inset-0 z-[100] bg-apple-bg flex flex-col">
       {/* Header */}
-      <div className="flex items-center justify-between p-5 pt-12 pb-4 bg-white/80 dark:bg-apple-bg/80 backdrop-blur-xl border-b border-apple-border">
-        <button 
-          type="button" 
-          onClick={() => {
-            triggerHaptic('light');
-            navigate(-1);
-          }}
-          className="h-10 w-10 bg-apple-bg rounded-full flex items-center justify-center text-apple-text active:scale-95 transition-transform"
-        >
-          <X size={20} strokeWidth={3} />
-        </button>
-        <h1 className="text-xl font-black text-apple-text">Add Expense</h1>
-        <div className="w-10"></div> {/* Spacer for centering */}
+      <div className="flex items-center justify-between p-4 pt-[calc(env(safe-area-inset-top,0px)+1rem)] bg-white/85 dark:bg-apple-bg/85 backdrop-blur-xl border-b border-apple-border">
+        <div className="w-full max-w-lg mx-auto flex items-center justify-between">
+          <button 
+            type="button" 
+            aria-label="Close Add Expense"
+            onClick={() => {
+              triggerHaptic('light');
+              navigate(-1);
+            }}
+            className="min-w-[44px] min-h-[44px] bg-apple-bg rounded-full flex items-center justify-center text-apple-text active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
+          >
+            <X size={20} strokeWidth={3} aria-hidden="true" />
+          </button>
+          <h1 className="text-xl font-black text-apple-text">Add Expense</h1>
+          <div className="w-11" aria-hidden="true"></div>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-5 pb-24">
-        <form id="add-expense-form" onSubmit={handleSubmit} className="space-y-6">
+      <div className="flex-1 overflow-y-auto p-5 pb-32">
+        <form id="add-expense-form" onSubmit={handleSubmit} className="space-y-6 max-w-lg mx-auto">
           
           <div className="apple-card !p-6 !rounded-[2rem] border-2 border-transparent focus-within:border-apple-blue/20">
-            <label className="block text-sm font-bold text-apple-textMuted uppercase tracking-widest mb-3">Amount</label>
+            <label htmlFor="expense-amount" className="block text-sm font-bold text-apple-textMuted uppercase tracking-widest mb-3">Amount</label>
             <div className="flex items-center">
-              <span className="text-4xl font-black text-apple-text mr-2">₹</span>
+              <span className="text-4xl font-black text-apple-text mr-2" aria-hidden="true">₹</span>
               <input
+                id="expense-amount"
                 ref={amountInputRef}
                 type="number"
                 name="amount"
                 inputMode="decimal"
+                min="0.01"
                 step="0.01"
                 value={formData.amount}
                 onChange={handleChange}
@@ -141,8 +147,9 @@ export default function AddExpense() {
 
           <div className="apple-card !p-6 !rounded-[2rem] space-y-6">
             <div>
-              <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">What was it?</label>
+              <label htmlFor="expense-item-name" className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">What was it?</label>
               <input
+                id="expense-item-name"
                 type="text"
                 name="item_name"
                 value={formData.item_name}
@@ -153,11 +160,12 @@ export default function AddExpense() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">Who Paid?</label>
+                <label htmlFor="expense-member" className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">Who Paid?</label>
                 <div className="relative">
                   <select
+                    id="expense-member"
                     name="member_name"
                     value={formData.member_name}
                     onChange={handleChange}
@@ -184,14 +192,15 @@ export default function AddExpense() {
                     ))}
                   </select>
                   <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-apple-textMuted">
-                    <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                    <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" aria-hidden="true"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
                   </div>
                 </div>
               </div>
               
               <div>
-                <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">Date</label>
+                <label htmlFor="expense-date" className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">Date</label>
                 <input
+                  id="expense-date"
                   type="date"
                   name="purchase_date"
                   value={formData.purchase_date}
@@ -208,8 +217,9 @@ export default function AddExpense() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">Notes (Optional)</label>
+              <label htmlFor="expense-notes" className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">Notes (Optional)</label>
               <textarea
+                id="expense-notes"
                 name="notes"
                 value={formData.notes}
                 onChange={handleChange}
@@ -221,15 +231,17 @@ export default function AddExpense() {
         </form>
       </div>
 
-      <div className="fixed bottom-0 left-0 right-0 p-5 bg-gradient-to-t from-apple-bg via-apple-bg to-transparent pb-8">
-        <button
-          form="add-expense-form"
-          type="submit"
-          disabled={isSubmitting}
-          className="apple-btn-primary shadow-apple-xl w-full"
-        >
-          {isSubmitting ? 'Saving...' : 'Save Expense'}
-        </button>
+      <div className="fixed bottom-0 left-0 right-0 p-5 bg-gradient-to-t from-apple-bg via-apple-bg to-transparent pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)]">
+        <div className="max-w-lg mx-auto">
+          <button
+            form="add-expense-form"
+            type="submit"
+            disabled={isSubmitting}
+            className="apple-btn-primary shadow-apple-xl w-full min-h-[52px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
+          >
+            {isSubmitting ? 'Saving...' : 'Save Expense'}
+          </button>
+        </div>
       </div>
     </div>
   );

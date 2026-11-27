@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
@@ -12,9 +12,7 @@ import {
   UserMinus, 
   Edit3, 
   RotateCcw, 
-  Calendar, 
   X, 
-  Check, 
   AlertTriangle,
   Clock,
   RefreshCw
@@ -60,7 +58,7 @@ export default function ManageMembers() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Fetch all members (both active and archived)
-  const { data: rawMembers = [], isLoading, isError, error, refetch } = useQuery({
+  const { data: rawMembers = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['members'],
     queryFn: async () => {
       const res = await axios.get('/api/members');
@@ -69,6 +67,19 @@ export default function ManageMembers() {
     staleTime: 0,
     refetchOnWindowFocus: true
   });
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        if (isAddModalOpen) setIsAddModalOpen(false);
+        if (editingMember) setEditingMember(null);
+        if (archivingMember) setArchivingMember(null);
+        if (restoringMember) setRestoringMember(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAddModalOpen, editingMember, archivingMember, restoringMember, isSubmitting]);
 
   // Normalize members supporting both object array and legacy string array
   const members = useMemo(() => {
@@ -126,7 +137,7 @@ export default function ManageMembers() {
         bc.postMessage({ type: 'MEMBERS_MUTATED' });
         bc.close();
       }
-    } catch (_e) {
+    } catch {
       // Ignore broadcast errors
     }
   };
@@ -296,33 +307,36 @@ export default function ManageMembers() {
   };
 
   return (
-    <div className="px-5 pt-12 pb-32">
+    <div className="px-5 pt-8 md:pt-10 pb-12">
       {/* Header */}
-      <div className="flex items-center justify-between mb-8">
-        <div className="flex items-center gap-3">
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-8">
+        <div className="flex items-center gap-3 min-w-0">
           <button
+            type="button"
+            aria-label="Back to Settings"
             onClick={() => {
               triggerHaptic('light');
               navigate('/settings');
             }}
-            className="p-2 -ml-2 rounded-full bg-apple-card text-apple-text active:scale-95 transition-transform"
+            className="min-w-[44px] min-h-[44px] -ml-2 rounded-full bg-apple-card flex items-center justify-center text-apple-text active:scale-95 transition-transform shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
           >
-            <ChevronLeft size={24} />
+            <ChevronLeft size={24} aria-hidden="true" />
           </button>
-          <div>
-            <h1 className="text-3xl font-black text-apple-text tracking-tight">Manage Members</h1>
-            <p className="text-xs font-semibold text-apple-textMuted mt-0.5">Household Roster & Roommates</p>
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-black text-apple-text tracking-tight">Manage Members</h1>
+            <p className="text-xs font-semibold text-apple-textMuted mt-0.5">Household Roster &amp; Roommates</p>
           </div>
         </div>
 
         <button
+          type="button"
           onClick={() => {
             triggerHaptic('medium');
             setIsAddModalOpen(true);
           }}
-          className="bg-apple-blue text-white font-bold text-xs px-4 py-2.5 rounded-full flex items-center gap-1.5 shadow-apple active:scale-95 transition-all"
+          className="bg-apple-blue text-white font-bold text-xs px-4 min-h-[44px] rounded-full flex items-center gap-1.5 shadow-apple active:scale-95 transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
         >
-          <UserPlus size={16} strokeWidth={2.5} />
+          <UserPlus size={16} strokeWidth={2.5} aria-hidden="true" />
           <span>Add Member</span>
         </button>
       </div>
@@ -331,14 +345,15 @@ export default function ManageMembers() {
       {isError && (
         <div className="apple-card !p-3.5 mb-6 bg-apple-red/10 border border-apple-red/20 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <AlertTriangle size={18} className="text-apple-red shrink-0" />
+            <AlertTriangle size={18} className="text-apple-red shrink-0" aria-hidden="true" />
             <span className="text-xs font-semibold text-apple-red">Could not reach server. Showing cached roster.</span>
           </div>
           <button
+            type="button"
             onClick={() => refetch()}
-            className="flex items-center gap-1 text-xs font-bold text-apple-red hover:underline shrink-0 ml-2"
+            className="flex items-center gap-1 text-xs font-bold text-apple-red hover:underline shrink-0 ml-2 min-h-[44px] px-2"
           >
-            <RefreshCw size={12} /> Retry
+            <RefreshCw size={12} aria-hidden="true" /> Retry
           </button>
         </div>
       )}
@@ -347,7 +362,7 @@ export default function ManageMembers() {
       <div className="grid grid-cols-2 gap-4 mb-8">
         <div className="apple-card !p-4 flex items-center gap-3.5">
           <div className="bg-apple-green/15 text-apple-green rounded-2xl p-3 shrink-0">
-            <UserCheck size={22} strokeWidth={2.5} />
+            <UserCheck size={22} strokeWidth={2.5} aria-hidden="true" />
           </div>
           <div>
             <p className="text-[10px] font-bold text-apple-textMuted uppercase tracking-widest">Active</p>
@@ -357,7 +372,7 @@ export default function ManageMembers() {
 
         <div className="apple-card !p-4 flex items-center gap-3.5">
           <div className="bg-apple-textMuted/15 text-apple-textMuted rounded-2xl p-3 shrink-0">
-            <Clock size={22} strokeWidth={2.5} />
+            <Clock size={22} strokeWidth={2.5} aria-hidden="true" />
           </div>
           <div>
             <p className="text-[10px] font-bold text-apple-textMuted uppercase tracking-widest">Former</p>
@@ -368,12 +383,12 @@ export default function ManageMembers() {
 
       {/* Active Members Section */}
       <div className="space-y-4 mb-10">
-        <div className="flex justify-between items-center ml-2 mr-1">
+        <div className="flex justify-between items-center ml-2 mr-1 gap-2 flex-wrap">
           <h2 className="text-xs font-bold text-apple-textMuted uppercase tracking-widest">
             Active Roommates ({activeMembers.length})
           </h2>
-          <span className="text-[11px] font-medium text-apple-textMuted/70">
-            Splits Rent & Current Expenses
+          <span className="text-[11px] font-medium text-apple-textMuted/80">
+            Splits Rent &amp; Current Expenses
           </span>
         </div>
 
@@ -382,7 +397,7 @@ export default function ManageMembers() {
             Loading household members...
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {activeMembers.map((member, index) => {
               const isCurrentSelected = activeMember === member.name;
               const colorGradient = AVATAR_COLORS[index % AVATAR_COLORS.length];
@@ -396,45 +411,47 @@ export default function ManageMembers() {
                   layout
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className={`apple-card !p-4 flex items-center justify-between transition-all ${
+                  className={`apple-card !p-4 flex items-center justify-between gap-2 transition-all ${
                     isCurrentSelected ? 'ring-2 ring-apple-blue/50 shadow-apple' : ''
                   }`}
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${colorGradient} text-white font-black text-lg flex items-center justify-center shadow-sm shrink-0`}>
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className={`w-11 h-11 rounded-2xl bg-gradient-to-br ${colorGradient} text-white font-black text-base flex items-center justify-center shadow-sm shrink-0`}>
                       {member.name.charAt(0).toUpperCase()}
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-apple-text text-base truncate">{member.name}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-apple-text text-base">{member.name}</span>
                         {isCurrentSelected && (
-                          <span className="bg-apple-blue/15 text-apple-blue text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0">
+                          <span className="bg-apple-blue/15 text-apple-blue text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0">
                             You
                           </span>
                         )}
-                        <span className="w-2 h-2 rounded-full bg-apple-green shrink-0"></span>
+                        <span className="w-2 h-2 rounded-full bg-apple-green shrink-0" aria-label="Active"></span>
                       </div>
-                      <p className="text-xs font-medium text-apple-textMuted truncate mt-0.5">
+                      <p className="text-xs font-medium text-apple-textMuted mt-0.5">
                         Moved in: {moveInFormatted}
                       </p>
                     </div>
                   </div>
 
                   {/* Actions */}
-                  <div className="flex items-center gap-1 shrink-0 ml-2">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
+                      type="button"
                       onClick={() => openEditModal(member)}
-                      className="p-2 rounded-xl bg-apple-bg text-apple-textMuted hover:text-apple-text active:scale-95 transition-all"
-                      title="Edit Member"
+                      aria-label={`Edit ${member.name}`}
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-apple-bg text-apple-textMuted hover:text-apple-text active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
                     >
-                      <Edit3 size={17} />
+                      <Edit3 size={17} aria-hidden="true" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => openArchiveModal(member)}
-                      className="p-2 rounded-xl bg-apple-bg text-apple-red/80 hover:text-apple-red active:scale-95 transition-all"
-                      title="Move Out / Archive"
+                      aria-label={`Move out or archive ${member.name}`}
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-apple-bg text-apple-red/85 hover:text-apple-red active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-red"
                     >
-                      <UserMinus size={17} />
+                      <UserMinus size={17} aria-hidden="true" />
                     </button>
                   </div>
                 </motion.div>
@@ -446,11 +463,11 @@ export default function ManageMembers() {
 
       {/* Former Members Section */}
       <div className="space-y-4">
-        <div className="flex justify-between items-center ml-2 mr-1">
+        <div className="flex justify-between items-center ml-2 mr-1 gap-2 flex-wrap">
           <h2 className="text-xs font-bold text-apple-textMuted uppercase tracking-widest">
             Former Roommates ({archivedMembers.length})
           </h2>
-          <span className="text-[11px] font-medium text-apple-textMuted/70">
+          <span className="text-[11px] font-medium text-apple-textMuted/80">
             Historical Records Intact
           </span>
         </div>
@@ -460,7 +477,7 @@ export default function ManageMembers() {
             No former members. All roommates are currently active.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {archivedMembers.map((member) => {
               const moveOutFormatted = member.move_out_date
                 ? format(new Date(member.move_out_date), 'MMM d, yyyy')
@@ -475,35 +492,37 @@ export default function ManageMembers() {
                   layout
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="apple-card !p-4 flex items-center justify-between opacity-85 hover:opacity-100 transition-opacity"
+                  className="apple-card !p-4 flex items-center justify-between gap-3 opacity-90 hover:opacity-100 transition-opacity"
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-12 h-12 rounded-2xl bg-apple-gray text-apple-textMuted font-black text-lg flex items-center justify-center shrink-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-11 h-11 rounded-2xl bg-apple-gray text-apple-textMuted font-black text-base flex items-center justify-center shrink-0">
                       {member.name.charAt(0).toUpperCase()}
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-apple-text text-base line-through opacity-70 truncate">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-apple-text text-base line-through opacity-75">
                           {member.name}
                         </span>
-                        <span className="bg-apple-gray text-apple-textMuted text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0">
+                        <span className="bg-apple-gray text-apple-textMuted text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0">
                           Former
                         </span>
                       </div>
-                      <p className="text-xs font-medium text-apple-textMuted truncate mt-0.5">
+                      <p className="text-xs font-medium text-apple-textMuted mt-0.5">
                         {moveInFormatted ? `${moveInFormatted} → ` : ''}Left: {moveOutFormatted}
                       </p>
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
                       triggerHaptic('medium');
                       setRestoringMember(member);
                     }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-apple-blue/15 text-apple-blue text-xs font-bold active:scale-95 transition-all shrink-0 ml-2"
+                    aria-label={`Restore ${member.name}`}
+                    className="flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-xl bg-apple-blue/15 text-apple-blue text-xs font-bold active:scale-95 transition-all shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
                   >
-                    <RotateCcw size={14} strokeWidth={2.5} />
+                    <RotateCcw size={14} strokeWidth={2.5} aria-hidden="true" />
                     <span>Restore</span>
                   </button>
                 </motion.div>
@@ -517,7 +536,7 @@ export default function ManageMembers() {
       <div className="apple-card !p-5 mt-10 bg-apple-card/60 border border-apple-border/50">
         <div className="flex gap-3">
           <div className="text-apple-blue p-1 shrink-0">
-            <Users size={20} />
+            <Users size={20} aria-hidden="true" />
           </div>
           <div>
             <h4 className="font-bold text-apple-text text-sm">Historical Accounting Preservation</h4>
@@ -531,7 +550,12 @@ export default function ManageMembers() {
       {/* ADD MEMBER MODAL */}
       <AnimatePresence>
         {isAddModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm">
+          <div
+            className="fixed inset-0 z-[150] flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-member-title"
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -539,22 +563,24 @@ export default function ManageMembers() {
               className="bg-apple-card rounded-[2rem] p-6 w-full max-w-sm shadow-apple-xl border border-apple-border/50"
             >
               <div className="flex justify-between items-center mb-6">
-                <h3 className="text-xl font-black text-apple-text">Add Roommate</h3>
+                <h3 id="add-member-title" className="text-xl font-black text-apple-text">Add Roommate</h3>
                 <button
                   type="button"
+                  aria-label="Close Add Roommate modal"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="p-1 rounded-full text-apple-textMuted hover:text-apple-text"
+                  className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-full text-apple-textMuted hover:text-apple-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
                 >
-                  <X size={20} />
+                  <X size={20} aria-hidden="true" />
                 </button>
               </div>
 
               <form onSubmit={handleAddMember} className="space-y-5">
                 <div>
-                  <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
+                  <label htmlFor="add-member-name" className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
                     Roommate Name
                   </label>
                   <input
+                    id="add-member-name"
                     type="text"
                     value={addName}
                     onChange={(e) => setAddName(e.target.value)}
@@ -570,10 +596,11 @@ export default function ManageMembers() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
+                  <label htmlFor="add-member-date" className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
                     Move-in Date
                   </label>
                   <input
+                    id="add-member-date"
                     type="date"
                     value={addMoveInDate}
                     onChange={(e) => setAddMoveInDate(e.target.value)}
@@ -590,14 +617,14 @@ export default function ManageMembers() {
                   <button
                     type="button"
                     onClick={() => setIsAddModalOpen(false)}
-                    className="flex-1 py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
+                    className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="flex-1 apple-btn-primary shadow-apple !py-3 !text-sm"
+                    className="flex-1 min-h-[44px] apple-btn-primary shadow-apple !py-3 !text-sm whitespace-nowrap"
                   >
                     {isSubmitting ? 'Adding...' : 'Add Member'}
                   </button>
@@ -611,7 +638,12 @@ export default function ManageMembers() {
       {/* EDIT MEMBER MODAL */}
       <AnimatePresence>
         {editingMember && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm">
+          <div
+            className="fixed inset-0 z-[150] flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-member-title"
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -619,22 +651,24 @@ export default function ManageMembers() {
               className="bg-apple-card rounded-[2rem] p-6 w-full max-w-sm shadow-apple-xl border border-apple-border/50"
             >
               <div className="flex justify-between items-center mb-6">
-                <h3 className="text-xl font-black text-apple-text">Edit Roommate</h3>
+                <h3 id="edit-member-title" className="text-xl font-black text-apple-text">Edit Roommate</h3>
                 <button
                   type="button"
+                  aria-label="Close Edit Roommate modal"
                   onClick={() => setEditingMember(null)}
-                  className="p-1 rounded-full text-apple-textMuted hover:text-apple-text"
+                  className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-full text-apple-textMuted hover:text-apple-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
                 >
-                  <X size={20} />
+                  <X size={20} aria-hidden="true" />
                 </button>
               </div>
 
               <form onSubmit={handleEditMember} className="space-y-5">
                 <div>
-                  <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
+                  <label htmlFor="edit-member-name" className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
                     Roommate Name
                   </label>
                   <input
+                    id="edit-member-name"
                     type="text"
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
@@ -648,10 +682,11 @@ export default function ManageMembers() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
+                  <label htmlFor="edit-member-date" className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
                     Move-in Date
                   </label>
                   <input
+                    id="edit-member-date"
                     type="date"
                     value={editMoveInDate}
                     onChange={(e) => setEditMoveInDate(e.target.value)}
@@ -667,14 +702,14 @@ export default function ManageMembers() {
                   <button
                     type="button"
                     onClick={() => setEditingMember(null)}
-                    className="flex-1 py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
+                    className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="flex-1 apple-btn-primary shadow-apple !py-3 !text-sm"
+                    className="flex-1 min-h-[44px] apple-btn-primary shadow-apple !py-3 !text-sm"
                   >
                     {isSubmitting ? 'Saving...' : 'Save'}
                   </button>
@@ -688,7 +723,12 @@ export default function ManageMembers() {
       {/* ARCHIVE / MOVE-OUT CONFIRMATION MODAL */}
       <AnimatePresence>
         {archivingMember && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm">
+          <div
+            className="fixed inset-0 z-[150] flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="archive-member-title"
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -697,9 +737,9 @@ export default function ManageMembers() {
             >
               <div className="flex items-center gap-3 text-apple-red mb-4">
                 <div className="p-2.5 rounded-2xl bg-apple-red/15">
-                  <AlertTriangle size={24} strokeWidth={2.5} />
+                  <AlertTriangle size={24} strokeWidth={2.5} aria-hidden="true" />
                 </div>
-                <h3 className="text-xl font-black text-apple-text">Move Out Roommate</h3>
+                <h3 id="archive-member-title" className="text-xl font-black text-apple-text">Move Out Roommate</h3>
               </div>
 
               <p className="text-sm text-apple-text leading-relaxed mb-4">
@@ -707,16 +747,17 @@ export default function ManageMembers() {
               </p>
 
               <div className="bg-apple-bg p-3.5 rounded-2xl mb-5 text-xs text-apple-textMuted leading-relaxed">
-                ✓ Historical expenses & settlements are permanently preserved.<br />
+                ✓ Historical expenses &amp; settlements are permanently preserved.<br />
                 ✓ They will be removed from future household rent splits.<br />
                 ✓ You can restore them anytime if they move back.
               </div>
 
               <div className="mb-6">
-                <label className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
+                <label htmlFor="archive-move-out-date" className="block text-xs font-bold text-apple-textMuted uppercase tracking-wider mb-2">
                   Move-out Date
                 </label>
                 <input
+                  id="archive-move-out-date"
                   type="date"
                   value={archiveMoveOutDate}
                   onChange={(e) => setArchiveMoveOutDate(e.target.value)}
@@ -733,7 +774,7 @@ export default function ManageMembers() {
                 <button
                   type="button"
                   onClick={() => setArchivingMember(null)}
-                  className="flex-1 py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
+                  className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
                 >
                   Cancel
                 </button>
@@ -741,7 +782,7 @@ export default function ManageMembers() {
                   type="button"
                   onClick={handleArchiveMember}
                   disabled={isSubmitting}
-                  className="flex-1 py-3 rounded-full font-bold text-sm bg-apple-red text-white shadow-apple active:scale-95 transition-all"
+                  className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-red text-white shadow-apple active:scale-95 transition-all"
                 >
                   {isSubmitting ? 'Archiving...' : 'Move Out'}
                 </button>
@@ -754,7 +795,12 @@ export default function ManageMembers() {
       {/* RESTORE CONFIRMATION MODAL */}
       <AnimatePresence>
         {restoringMember && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm">
+          <div
+            className="fixed inset-0 z-[150] flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="restore-member-title"
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -762,10 +808,10 @@ export default function ManageMembers() {
               className="bg-apple-card rounded-[2rem] p-6 w-full max-w-sm shadow-apple-xl border border-apple-border/50 text-center"
             >
               <div className="w-14 h-14 rounded-full bg-apple-blue/15 text-apple-blue flex items-center justify-center mx-auto mb-4">
-                <RotateCcw size={28} strokeWidth={2.5} />
+                <RotateCcw size={28} strokeWidth={2.5} aria-hidden="true" />
               </div>
 
-              <h3 className="text-xl font-black text-apple-text mb-2">Restore Roommate</h3>
+              <h3 id="restore-member-title" className="text-xl font-black text-apple-text mb-2">Restore Roommate</h3>
               <p className="text-sm text-apple-textMuted leading-relaxed mb-6">
                 Restore <strong className="text-apple-text">{restoringMember.name}</strong> to the active household roster? They will be included in the active rent split.
               </p>
@@ -774,7 +820,7 @@ export default function ManageMembers() {
                 <button
                   type="button"
                   onClick={() => setRestoringMember(null)}
-                  className="flex-1 py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
+                  className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
                 >
                   Cancel
                 </button>
@@ -782,7 +828,7 @@ export default function ManageMembers() {
                   type="button"
                   onClick={handleRestoreMember}
                   disabled={isSubmitting}
-                  className="flex-1 apple-btn-primary shadow-apple !py-3 !text-sm"
+                  className="flex-1 min-h-[44px] apple-btn-primary shadow-apple !py-3 !text-sm"
                 >
                   {isSubmitting ? 'Restoring...' : 'Restore'}
                 </button>

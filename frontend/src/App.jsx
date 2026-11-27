@@ -1,4 +1,4 @@
-import { useEffect, Suspense, lazy } from 'react';
+import { useEffect, useRef, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { Home, Plus, List, ArrowLeftRight, Settings } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
@@ -20,6 +20,7 @@ const Settlement = lazy(() => import('./pages/Settlement'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const MonthlyAnalytics = lazy(() => import('./pages/MonthlyAnalytics'));
 const ManageMembers = lazy(() => import('./pages/ManageMembers'));
+const NotFound = lazy(() => import('./pages/NotFound'));
 
 // Configure robust focus listener across mobile browsers, WebViews, and Android TWA
 focusManager.setEventListener((handleFocus) => {
@@ -86,7 +87,7 @@ function CrossDeviceSync() {
           }
         };
       }
-    } catch (_e) {
+    } catch {
       // Ignore if unsupported
     }
 
@@ -127,32 +128,42 @@ function TopMemberSelector() {
   const location = useLocation();
   const { activeMember, setActiveMember, MEMBERS } = useMember();
   
-  // Hide member selector on Add Expense & Settings screens
+  // Hide member selector on Add Expense, Settings, and 404 screens
   if (['/add', '/settings', '/settings/members'].includes(location.pathname)) return null;
 
   return (
-    <div className="pt-12 pb-4 px-2 bg-apple-bg/80 backdrop-blur-md sticky top-0 z-40 border-b border-apple-border/50">
-      <div className="flex overflow-x-auto hide-scrollbar gap-3 px-3 snap-x pb-2">
-        {MEMBERS.map(member => {
-          const isActive = activeMember === member;
-          return (
-            <motion.button
-              whileTap={{ scale: 0.95 }}
-              key={member}
-              onClick={() => {
-                triggerHaptic('light');
-                setActiveMember(member);
-              }}
-              className={`snap-center shrink-0 rounded-full px-5 py-2.5 font-bold text-sm transition-colors duration-300 ${
-                isActive 
-                  ? 'bg-apple-text text-apple-card shadow-apple-lg' 
-                  : 'bg-apple-card text-apple-textMuted hover:bg-apple-card/80 border border-apple-border/50'
-              }`}
-            >
-              {member}
-            </motion.button>
-          );
-        })}
+    <div className="pt-[calc(env(safe-area-inset-top,0px)+1rem)] md:pt-6 pb-3 px-2 bg-apple-bg/85 backdrop-blur-md sticky top-0 z-40 border-b border-apple-border/50">
+      <div className="relative">
+        <div
+          className="flex overflow-x-auto hide-scrollbar gap-2.5 px-3 pr-8 snap-x pb-1 md:justify-center"
+          role="tablist"
+          aria-label="Select household member"
+        >
+          {MEMBERS.map(member => {
+            const isActive = activeMember === member;
+            return (
+              <motion.button
+                whileTap={{ scale: 0.95 }}
+                key={member}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setActiveMember(member);
+                }}
+                className={`snap-center shrink-0 min-h-[44px] rounded-full px-5 py-2.5 font-bold text-sm transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue ${
+                  isActive 
+                    ? 'bg-apple-text text-apple-card shadow-apple-lg' 
+                    : 'bg-apple-card text-apple-textMuted hover:bg-apple-card/80 border border-apple-border/50'
+                }`}
+              >
+                {member}
+              </motion.button>
+            );
+          })}
+        </div>
+        <div className="pointer-events-none absolute top-0 right-0 bottom-1 w-8 bg-gradient-to-l from-apple-bg to-transparent md:hidden" aria-hidden="true" />
       </div>
     </div>
   );
@@ -165,13 +176,16 @@ function BottomNav() {
   const navItems = [
     { path: '/', icon: Home, label: 'Home' },
     { path: '/history', icon: List, label: 'History' },
-    { path: '/add', icon: Plus, label: '', primary: true },
+    { path: '/add', icon: Plus, label: 'Add Expense', primary: true },
     { path: '/settlement', icon: ArrowLeftRight, label: 'Settle' },
     { path: '/settings', icon: Settings, label: 'Settings' },
   ];
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 px-4 pb-6 pt-2 pointer-events-none">
+    <nav
+      aria-label="Primary navigation"
+      className="fixed bottom-0 left-0 right-0 z-50 px-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] pt-2 pointer-events-none"
+    >
       <div className="max-w-md mx-auto pointer-events-auto">
         <div className="glass-nav rounded-full shadow-apple-xl px-2 py-2 flex justify-between items-center relative">
           {navItems.map((item) => {
@@ -180,12 +194,18 @@ function BottomNav() {
             
             if (item.primary) {
               return (
-                <Link key={item.path} to={item.path} className="relative z-10 -top-6" onClick={() => triggerHaptic('medium')}>
+                <Link
+                  key={item.path}
+                  to={item.path}
+                  aria-label="Add Expense"
+                  className="relative z-10 -top-6 min-w-[56px] min-h-[56px] flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
+                  onClick={() => triggerHaptic('medium')}
+                >
                   <motion.div 
                     whileTap={{ scale: 0.9 }}
                     className="bg-apple-blue text-white rounded-full p-4 shadow-apple-glow transition-colors duration-200"
                   >
-                    <Icon size={28} strokeWidth={2.5} />
+                    <Icon size={28} strokeWidth={2.5} aria-hidden="true" />
                   </motion.div>
                 </Link>
               );
@@ -195,12 +215,15 @@ function BottomNav() {
               <Link 
                 key={item.path} 
                 to={item.path} 
+                aria-label={item.label}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => { if(!isActive) triggerHaptic('light'); }}
-                className="flex flex-col items-center justify-center w-16 h-12 rounded-full relative"
+                className="flex flex-col items-center justify-center min-w-[56px] min-h-[48px] px-2 rounded-full relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
               >
                 <motion.div whileTap={{ scale: 0.85 }} className="flex flex-col items-center justify-center w-full h-full">
                   <Icon 
-                    size={24} 
+                    size={22} 
+                    aria-hidden="true"
                     className={`transition-colors duration-200 ${isActive ? 'text-apple-blue stroke-[2.5px]' : 'text-apple-textMuted stroke-2'}`}
                   />
                   <span className={`text-[10px] font-semibold mt-1 transition-colors duration-200 ${isActive ? 'text-apple-blue' : 'text-apple-textMuted'}`}>
@@ -212,8 +235,19 @@ function BottomNav() {
           })}
         </div>
       </div>
-    </div>
+    </nav>
   );
+}
+
+function ScrollToTop({ scrollContainerRef }) {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    if (scrollContainerRef?.current) {
+      scrollContainerRef.current.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    }
+  }, [pathname, scrollContainerRef]);
+  return null;
 }
 
 function AnimatedRoutes() {
@@ -227,8 +261,10 @@ function AnimatedRoutes() {
         <Route path="/history" element={<PageWrapper><ExpenseHistory /></PageWrapper>} />
         <Route path="/settlement" element={<PageWrapper><Settlement /></PageWrapper>} />
         <Route path="/analytics" element={<PageWrapper><MonthlyAnalytics /></PageWrapper>} />
+        <Route path="/insights" element={<PageWrapper><MonthlyAnalytics /></PageWrapper>} />
         <Route path="/settings" element={<PageWrapper><SettingsPage /></PageWrapper>} />
         <Route path="/settings/members" element={<PageWrapper><ManageMembers /></PageWrapper>} />
+        <Route path="*" element={<PageWrapper><NotFound /></PageWrapper>} />
       </Routes>
     </AnimatePresence>
   );
@@ -237,10 +273,10 @@ function AnimatedRoutes() {
 function PageWrapper({ children, isModal }) {
   return (
     <motion.div
-      initial={isModal ? { opacity: 0, y: '100%' } : { opacity: 0, scale: 0.98 }}
+      initial={isModal ? { opacity: 0, y: '100%' } : { opacity: 0, scale: 0.99 }}
       animate={isModal ? { opacity: 1, y: 0 } : { opacity: 1, scale: 1 }}
-      exit={isModal ? { opacity: 0, y: '100%' } : { opacity: 0, scale: 0.98 }}
-      transition={{ type: "spring", stiffness: 300, damping: 30 }}
+      exit={isModal ? { opacity: 0, y: '100%' } : { opacity: 0, scale: 0.99 }}
+      transition={{ type: "spring", stiffness: 320, damping: 32 }}
       className="h-full w-full"
     >
       {children}
@@ -249,6 +285,8 @@ function PageWrapper({ children, isModal }) {
 }
 
 function App() {
+  const scrollContainerRef = useRef(null);
+
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
@@ -258,11 +296,12 @@ function App() {
             <CrossDeviceSync />
             <MonthProvider>
               <Router>
+                <ScrollToTop scrollContainerRef={scrollContainerRef} />
                 <motion.div 
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  transition={{ duration: 0.4 }}
-                  className="min-h-[100dvh] max-w-md mx-auto bg-apple-bg relative selection:bg-apple-blue/20 flex flex-col shadow-2xl overflow-x-hidden transition-colors duration-300"
+                  transition={{ duration: 0.35 }}
+                  className="min-h-[100dvh] w-full max-w-md md:max-w-3xl lg:max-w-5xl mx-auto bg-apple-bg relative selection:bg-apple-blue/20 flex flex-col md:shadow-2xl overflow-x-hidden transition-colors duration-300"
                 >
                   <Toaster position="top-center" toastOptions={{ 
                     className: '!bg-[#1D1D1F] dark:!bg-white dark:!text-[#1D1D1F] !text-white !rounded-full !px-6 !py-3 font-semibold text-sm backdrop-blur-md border border-white/10 dark:border-black/10 shadow-apple-lg',
@@ -270,11 +309,11 @@ function App() {
                   }} />
                   <PinModal />
                   <TopMemberSelector />
-                  <div className="flex-1 overflow-y-auto pb-32">
+                  <main ref={scrollContainerRef} className="flex-1 overflow-y-auto pb-36">
                     <Suspense fallback={<DashboardSkeleton />}>
                       <AnimatedRoutes />
                     </Suspense>
-                  </div>
+                  </main>
                   <BottomNav />
                 </motion.div>
               </Router>

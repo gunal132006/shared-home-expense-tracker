@@ -1,5 +1,3 @@
-import React from 'react';
-
 export default function DashboardSkeleton() {
   return (
     <div className="px-5 pt-2 space-y-8 animate-pulse">

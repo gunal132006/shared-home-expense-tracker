@@ -7,7 +7,7 @@ const AuthContext = createContext();
 const TOKEN_KEY = 'homesplit_auth_token';
 const EXP_KEY = 'homesplit_auth_exp';
 
-export function readStoredToken() {
+function readStoredToken() {
   try {
     const token = localStorage.getItem(TOKEN_KEY);
     const exp = Number(localStorage.getItem(EXP_KEY) || 0);
@@ -17,7 +17,7 @@ export function readStoredToken() {
       return null;
     }
     return token;
-  } catch (_e) {
+  } catch {
     return null;
   }
 }
@@ -42,7 +42,7 @@ export function AuthProvider({ children }) {
     try {
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(EXP_KEY);
-    } catch (_e) {
+    } catch {
       // Ignore storage errors
     }
     setToken(null);
@@ -57,7 +57,7 @@ export function AuthProvider({ children }) {
     try {
       localStorage.setItem(TOKEN_KEY, newToken);
       localStorage.setItem(EXP_KEY, String(expiresAt));
-    } catch (_e) {
+    } catch {
       // Ignore storage errors
     }
     setToken(newToken);
@@ -87,7 +87,7 @@ export function AuthProvider({ children }) {
           try {
             localStorage.removeItem(TOKEN_KEY);
             localStorage.removeItem(EXP_KEY);
-          } catch (_e) {
+          } catch {
             // Ignore storage errors
           }
           setToken(null);

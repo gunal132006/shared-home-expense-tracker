@@ -24,13 +24,11 @@ export async function checkAndRecoverSubscription(activeMember) {
   if (!isPushSupported() || !activeMember) return false;
 
   // Avoid firing unauthenticated POST requests on startup before household PIN is unlocked
-  let hasToken = false;
   try {
-    hasToken = Boolean(localStorage.getItem('homesplit_auth_token'));
-  } catch (_e) {
-    hasToken = false;
+    if (!localStorage.getItem('homesplit_auth_token')) return false;
+  } catch {
+    return false;
   }
-  if (!hasToken) return false;
 
   if (Notification.permission === 'denied') return false;
 
@@ -46,7 +44,7 @@ export async function checkAndRecoverSubscription(activeMember) {
           member_name: activeMember,
           subscription: subscription.toJSON ? subscription.toJSON() : subscription
         });
-      } catch (_e) {
+      } catch {
         // Non-fatal sync failure
       }
       return true;
@@ -72,14 +70,14 @@ export async function checkAndRecoverSubscription(activeMember) {
           subscription: newSubscription.toJSON ? newSubscription.toJSON() : newSubscription
         });
         return true;
-      } catch (_err) {
+      } catch {
         // Gracefully ignore push service DOMException (e.g. headless browsers, incognito, or blocked push service)
         return false;
       }
     }
     
     return false;
-  } catch (_error) {
+  } catch {
     return false;
   }
 }
@@ -101,7 +99,7 @@ export async function unsubscribePush(activeMember) {
       });
       return true;
     }
-  } catch (_error) {
+  } catch {
     // Non-fatal unsubscribe failure
   }
   return false;

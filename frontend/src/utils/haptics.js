@@ -26,7 +26,7 @@ export const triggerHaptic = (type = 'light') => {
       default:
         navigator.vibrate(10);
     }
-  } catch (error) {
+  } catch {
     // Graceful fallback for devices that restrict vibrate without interaction
     console.debug('Haptics not supported or permitted on this device.');
   }
