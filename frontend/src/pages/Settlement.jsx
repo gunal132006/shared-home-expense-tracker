@@ -38,6 +38,14 @@ export default function Settlement() {
     );
   }
 
+  const sharedBalances = report.balances || [];
+  const hasUnresolvedSharedBalances = sharedBalances.some(
+    (b) => Math.abs(b.sharedBalance !== undefined ? b.sharedBalance : b.balance) > 0.01
+  );
+  const rentAmount = Number(report.monthlyRent || 0);
+  const rentPerPerson = Number(report.rentPerPerson !== undefined ? report.rentPerPerson : (report.perPersonShare || 0));
+  const sharedPerPerson = Number(report.sharedPerPerson || 0);
+
   return (
     <div className="px-5 pt-4 pb-12">
       <div className="flex justify-between items-center mb-8">
@@ -47,35 +55,69 @@ export default function Settlement() {
         </div>
       </div>
 
-      <div className="wallet-card mb-8 bg-apple-card">
-        <div className="absolute top-0 right-0 w-48 h-48 bg-apple-blue/10 rounded-full blur-3xl -mr-16 -mt-16 pointer-events-none transition-colors duration-300"></div>
-        <div className="grid grid-cols-2 gap-y-6 relative z-10">
-          <div>
-            <p className="text-apple-textMuted text-xs font-bold uppercase tracking-wider transition-colors duration-300">Total House Expense</p>
-            <p className="text-2xl font-black mt-1 text-apple-text transition-colors duration-300"><AnimatedNumber value={report.totalHouseExpense} prefix="₹" /></p>
+      {/* Separated Monthly Rent & Shared Expenses Summaries */}
+      <div className="space-y-4 mb-8">
+        <div className="wallet-card bg-apple-card border border-apple-border/50">
+          <div className="absolute top-0 right-0 w-48 h-48 bg-apple-blue/10 rounded-full blur-3xl -mr-16 -mt-16 pointer-events-none transition-colors duration-300"></div>
+          <div className="flex items-center justify-between mb-3 relative z-10">
+            <span className="text-[11px] font-bold text-apple-blue uppercase tracking-widest">Shared Expenses</span>
+            <span className="text-[11px] font-semibold text-apple-textMuted">{report.shareCount || sharedBalances.length} active split</span>
           </div>
-          <div>
-            <p className="text-apple-textMuted text-xs font-bold uppercase tracking-wider transition-colors duration-300">Per Person</p>
-            <p className="text-2xl font-black mt-1 text-apple-text transition-colors duration-300"><AnimatedNumber value={report.perPersonShare} prefix="₹" /></p>
+          <div className="grid grid-cols-2 gap-4 relative z-10">
+            <div>
+              <p className="text-apple-textMuted text-xs font-bold uppercase tracking-wider">Total Shared</p>
+              <p className="text-2xl font-black mt-1 text-apple-text"><AnimatedNumber value={report.totalSharedExpense} prefix="₹" /></p>
+            </div>
+            <div>
+              <p className="text-apple-textMuted text-xs font-bold uppercase tracking-wider">Per Person</p>
+              <p className="text-2xl font-black mt-1 text-apple-text"><AnimatedNumber value={sharedPerPerson} prefix="₹" /></p>
+            </div>
+          </div>
+        </div>
+
+        <div className="apple-card !p-5 border border-apple-border/50">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[11px] font-bold text-apple-textMuted uppercase tracking-widest">Monthly Rent (Fixed)</span>
+            <span className="text-[11px] font-semibold text-apple-textMuted">Separate from P2P</span>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-apple-textMuted text-xs font-bold uppercase tracking-wider">Total Rent</p>
+              <p className="text-xl font-black mt-1 text-apple-text"><AnimatedNumber value={rentAmount} prefix="₹" /></p>
+            </div>
+            <div>
+              <p className="text-apple-textMuted text-xs font-bold uppercase tracking-wider">Rent / Person</p>
+              <p className="text-xl font-black mt-1 text-apple-text"><AnimatedNumber value={rentPerPerson} prefix="₹" /></p>
+            </div>
           </div>
         </div>
       </div>
 
-      <h2 className="text-xl font-bold text-apple-text tracking-tight mb-4">How to settle up</h2>
+      <h2 className="text-xl font-bold text-apple-text tracking-tight mb-4">How to settle shared expenses</h2>
       <div className="space-y-4 mb-10">
-        {report.suggestions.length === 0 ? (
-          <div className="apple-card text-center py-10 flex flex-col items-center justify-center text-apple-green bg-apple-greenLight/50 border border-apple-green/20">
-            <div className="h-16 w-16 bg-apple-green/20 rounded-full flex items-center justify-center mb-4">
-              <CheckCircle2 size={32} className="text-apple-green" />
+        {report.suggestions.length === 0 && !hasUnresolvedSharedBalances ? (
+          <div className="apple-card text-center py-8 flex flex-col items-center justify-center text-apple-green bg-apple-greenLight/40 border border-apple-green/20">
+            <div className="h-14 w-14 bg-apple-green/20 rounded-full flex items-center justify-center mb-3">
+              <CheckCircle2 size={28} className="text-apple-green" />
             </div>
-            <p className="font-bold text-lg text-apple-text">All settled up!</p>
-            <p className="text-sm text-apple-textMuted font-medium mt-1">No one owes anything this month.</p>
+            <p className="font-bold text-lg text-apple-text">
+              {report.totalSharedExpense === 0 ? 'No shared expenses yet' : 'Shared expenses settled!'}
+            </p>
+            <p className="text-sm text-apple-textMuted font-medium mt-1 px-4">
+              {rentAmount > 0
+                ? `No peer-to-peer reimbursements needed. Monthly rent (₹${Math.round(rentPerPerson).toLocaleString('en-IN')}/person) is tracked separately.`
+                : 'No one owes anything this month.'}
+            </p>
+          </div>
+        ) : report.suggestions.length === 0 ? (
+          <div className="apple-card text-center py-6 text-apple-textMuted font-medium text-sm">
+            Unresolved balances exist — check individual member balances below.
           </div>
         ) : (
           report.suggestions.map((s, i) => {
             const isMe = s.from === activeMember || s.to === activeMember;
             return (
-              <div key={i} className={`apple-card !p-5 flex items-center justify-between border-l-4 ${isMe ? 'border-l-apple-blue shadow-apple-lg' : 'border-l-apple-border/50 opacity-70'}`}>
+              <div key={i} className={`apple-card !p-5 flex items-center justify-between border-l-4 ${isMe ? 'border-l-apple-blue shadow-apple-lg' : 'border-l-apple-border/50 opacity-75'}`}>
                 <div className="flex items-center gap-3 w-full">
                   <div className="flex-1 text-right">
                     <span className={`font-black text-base ${s.from === activeMember ? 'text-apple-red' : 'text-apple-text'}`}>{s.from === activeMember ? 'You' : s.from}</span>
@@ -96,10 +138,12 @@ export default function Settlement() {
         )}
       </div>
 
-      <h2 className="text-xl font-bold text-apple-text tracking-tight mb-4">Balances</h2>
+      <h2 className="text-xl font-bold text-apple-text tracking-tight mb-4">Shared Expense Balances</h2>
       <div className="space-y-3 pb-8">
-        {report.balances.map(b => {
+        {sharedBalances.map(b => {
           const isMe = b.member === activeMember;
+          const bal = b.sharedBalance !== undefined ? b.sharedBalance : b.balance;
+          const memberRent = b.rentShare !== undefined ? b.rentShare : rentPerPerson;
           return (
             <div key={b.member} className={`apple-card !p-4 flex justify-between items-center group ${isMe ? 'ring-2 ring-apple-blue/20 bg-apple-blueLight/5' : ''}`}>
               <div className="flex items-center gap-4">
@@ -108,17 +152,20 @@ export default function Settlement() {
                 </div>
                 <div>
                   <p className="font-bold text-apple-text text-base">{isMe ? 'You' : b.member}</p>
-                  <p className="text-sm text-apple-textMuted font-medium mt-0.5">Spent: ₹{b.spent.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+                  <p className="text-xs text-apple-textMuted font-medium mt-0.5">
+                    Paid: ₹{b.spent.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    {memberRent > 0 ? ` • Rent: ₹${Math.round(memberRent).toLocaleString('en-IN')}` : ''}
+                  </p>
                 </div>
               </div>
               <div className="text-right flex flex-col items-end">
-                {b.balance > 0.01 ? (
+                {bal > 0.01 ? (
                   <div className="text-apple-green font-black text-lg tracking-tight">
-                    +₹{b.balance.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    +₹{bal.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                   </div>
-                ) : b.balance < -0.01 ? (
+                ) : bal < -0.01 ? (
                   <div className="text-apple-red font-black text-lg tracking-tight">
-                    -₹{Math.abs(b.balance).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    -₹{Math.abs(bal).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                   </div>
                 ) : (
                   <div className="text-apple-textMuted font-black text-lg tracking-tight">
@@ -126,8 +173,8 @@ export default function Settlement() {
                   </div>
                 )}
                 <div className={`text-[10px] uppercase font-bold tracking-widest mt-1 px-2 py-0.5 rounded-md ${
-                  b.balance > 0.01 ? 'bg-apple-greenLight text-apple-green' : 
-                  b.balance < -0.01 ? 'bg-apple-redLight text-apple-red' : 
+                  bal > 0.01 ? 'bg-apple-greenLight text-apple-green' : 
+                  bal < -0.01 ? 'bg-apple-redLight text-apple-red' : 
                   'bg-apple-bg text-apple-textMuted'
                 }`}>
                   {b.status}

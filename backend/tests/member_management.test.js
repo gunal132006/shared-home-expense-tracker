@@ -234,8 +234,12 @@ describe('HomeSplit Member Management Automated Test Suite', () => {
   let originalQuery;
   let server;
   let baseUrl;
+  let authToken;
 
   before(async () => {
+    process.env.HOUSEHOLD_PIN = 'test-pin-1234';
+    process.env.AUTH_SECRET = 'test-auth-secret-for-unit-tests';
+
     // Intercept db.query to use isolated in-memory test database
     originalQuery = db.query;
     db.query = (sql, params) => mockDb.query(sql, params);
@@ -248,6 +252,23 @@ describe('HomeSplit Member Management Automated Test Suite', () => {
         resolve();
       });
     });
+
+    // Obtain auth token for mutating test requests
+    const authRes = await new Promise((resolve, reject) => {
+      const url = new URL('/api/auth/verify', baseUrl);
+      const req = http.request(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      }, (res) => {
+        let data = '';
+        res.on('data', chunk => data += chunk);
+        res.on('end', () => resolve(JSON.parse(data)));
+      });
+      req.on('error', reject);
+      req.write(JSON.stringify({ pin: 'test-pin-1234' }));
+      req.end();
+    });
+    authToken = authRes.token;
   });
 
   after(async () => {
@@ -264,6 +285,7 @@ describe('HomeSplit Member Management Automated Test Suite', () => {
         method,
         headers: {
           'Content-Type': 'application/json',
+          ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {}),
           ...headers
         }
       }, (res) => {

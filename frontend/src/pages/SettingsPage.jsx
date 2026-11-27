@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { Home, Users, Moon, Info, ChevronRight, Check, Bell } from 'lucide-react';
+import { Home, Users, Moon, Info, ChevronRight, Check, Bell, Lock, Unlock } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useMember } from '../context/MemberContext';
+import { useAuth } from '../context/AuthContext';
 
-import { unsubscribePush, urlBase64ToUint8Array } from '../utils/push';
+import { isPushSupported, unsubscribePush, urlBase64ToUint8Array } from '../utils/push';
 import { triggerHaptic } from '../utils/haptics';
 
 export default function SettingsPage() {
@@ -16,6 +17,7 @@ export default function SettingsPage() {
   const [isEditingRent, setIsEditingRent] = useState(false);
   const { isDarkMode, setIsDarkMode } = useTheme();
   const { activeMember } = useMember();
+  const { isUnlocked, openPinModal, lockSession } = useAuth();
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
   const { data: settings } = useQuery({
@@ -80,6 +82,17 @@ export default function SettingsPage() {
   };
 
   const handleToggleNotifications = async () => {
+    if (!isPushSupported()) {
+      triggerHaptic('error');
+      toast.error('Push notifications are not supported on this browser.');
+      return;
+    }
+
+    if (!isUnlocked) {
+      openPinModal('Enter Household PIN to manage notifications');
+      return;
+    }
+
     try {
       if (notificationsEnabled) {
         // If ON, user wants to turn OFF -> Unsubscribe
@@ -88,15 +101,26 @@ export default function SettingsPage() {
         triggerHaptic('light');
         toast.success('Notifications disabled');
       } else {
+        if (Notification.permission === 'denied') {
+          triggerHaptic('error');
+          toast.error('Notifications are blocked in your browser settings.');
+          return;
+        }
+
         // If OFF, user wants to turn ON -> Subscribe
         const permission = await Notification.requestPermission();
         if (permission === 'granted') {
           const registration = await navigator.serviceWorker.ready;
-          const publicVapidKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+          let publicVapidKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+          if (!publicVapidKey) {
+            const { data } = await axios.get('/api/notifications/vapidPublicKey');
+            publicVapidKey = data?.publicKey;
+          }
           
           if (!publicVapidKey) {
             triggerHaptic('error');
-            throw new Error('VAPID public key not found in env');
+            toast.error('Push notifications are not configured on the server.');
+            return;
           }
 
           const subscription = await registration.pushManager.subscribe({
@@ -105,8 +129,8 @@ export default function SettingsPage() {
           });
 
           await axios.post('/api/notifications/subscribe', {
-            subscription,
-            memberName: activeMember
+            subscription: subscription.toJSON ? subscription.toJSON() : subscription,
+            member_name: activeMember
           });
 
           setNotificationsEnabled(true);
@@ -120,7 +144,7 @@ export default function SettingsPage() {
     } catch (error) {
       console.error('Push toggle error:', error);
       triggerHaptic('error');
-      toast.error('Failed to toggle notifications.');
+      toast.error(error?.response?.data?.error || 'Failed to toggle notifications.');
     }
   };
 
@@ -222,6 +246,36 @@ export default function SettingsPage() {
               </div>
               <ChevronRight size={20} className="text-apple-textMuted/50" />
             </Link>
+
+            <div 
+              onClick={() => {
+                triggerHaptic('light');
+                if (isUnlocked) {
+                  lockSession();
+                  toast.success('Household session locked');
+                } else {
+                  openPinModal('Enter Household PIN to unlock changes');
+                }
+              }}
+              className="p-4 pl-5 flex justify-between items-center border-b border-apple-border/50 active:bg-apple-bg/50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-4">
+                <div className={`rounded-xl p-2.5 shadow-sm ${isUnlocked ? 'bg-apple-green' : 'bg-apple-blue'}`}>
+                  {isUnlocked ? (
+                    <Unlock size={20} className="text-white" strokeWidth={2.5} />
+                  ) : (
+                    <Lock size={20} className="text-white" strokeWidth={2.5} />
+                  )}
+                </div>
+                <div>
+                  <span className="font-bold text-apple-text text-lg tracking-tight block">Household PIN</span>
+                  <span className="text-xs font-semibold text-apple-textMuted">
+                    {isUnlocked ? 'Unlocked — tap to lock' : 'Locked — tap to unlock'}
+                  </span>
+                </div>
+              </div>
+              <ChevronRight size={20} className="text-apple-textMuted/50" />
+            </div>
 
             <div className="p-4 pl-5 flex justify-between items-center active:bg-apple-bg/50 transition-colors">
               <div className="flex items-center gap-4">

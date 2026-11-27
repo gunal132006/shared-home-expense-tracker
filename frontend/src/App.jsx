@@ -7,6 +7,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { MemberProvider, useMember } from './context/MemberContext';
 import { MonthProvider } from './context/MonthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { AuthProvider } from './context/AuthContext';
+import PinModal from './components/PinModal';
 import { checkAndRecoverSubscription } from './utils/push';
 import { triggerHaptic } from './utils/haptics';
 import DashboardSkeleton from './components/DashboardSkeleton';
@@ -250,32 +252,35 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <MemberProvider>
-          <PushRecovery />
-          <CrossDeviceSync />
-          <MonthProvider>
-            <Router>
-              <motion.div 
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.4 }}
-                className="min-h-[100dvh] max-w-md mx-auto bg-apple-bg relative selection:bg-apple-blue/20 flex flex-col shadow-2xl overflow-x-hidden transition-colors duration-300"
-              >
-                <Toaster position="top-center" toastOptions={{ 
-                  className: '!bg-[#1D1D1F] dark:!bg-white dark:!text-[#1D1D1F] !text-white !rounded-full !px-6 !py-3 font-semibold text-sm backdrop-blur-md border border-white/10 dark:border-black/10 shadow-apple-lg',
-                  duration: 3000
-                }} />
-                <TopMemberSelector />
-                <div className="flex-1 overflow-y-auto pb-32">
-                  <Suspense fallback={<DashboardSkeleton />}>
-                    <AnimatedRoutes />
-                  </Suspense>
-                </div>
-                <BottomNav />
-              </motion.div>
-            </Router>
-          </MonthProvider>
-        </MemberProvider>
+        <AuthProvider>
+          <MemberProvider>
+            <PushRecovery />
+            <CrossDeviceSync />
+            <MonthProvider>
+              <Router>
+                <motion.div 
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.4 }}
+                  className="min-h-[100dvh] max-w-md mx-auto bg-apple-bg relative selection:bg-apple-blue/20 flex flex-col shadow-2xl overflow-x-hidden transition-colors duration-300"
+                >
+                  <Toaster position="top-center" toastOptions={{ 
+                    className: '!bg-[#1D1D1F] dark:!bg-white dark:!text-[#1D1D1F] !text-white !rounded-full !px-6 !py-3 font-semibold text-sm backdrop-blur-md border border-white/10 dark:border-black/10 shadow-apple-lg',
+                    duration: 3000
+                  }} />
+                  <PinModal />
+                  <TopMemberSelector />
+                  <div className="flex-1 overflow-y-auto pb-32">
+                    <Suspense fallback={<DashboardSkeleton />}>
+                      <AnimatedRoutes />
+                    </Suspense>
+                  </div>
+                  <BottomNav />
+                </motion.div>
+              </Router>
+            </MonthProvider>
+          </MemberProvider>
+        </AuthProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );

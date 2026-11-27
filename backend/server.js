@@ -5,12 +5,21 @@ const rateLimit = require('express-rate-limit');
 const db = require('./db');
 const webpush = require('web-push');
 const compression = require('compression');
+const {
+  createCorsOptions,
+  constantTimeCompare,
+  signAuthToken,
+  verifyAuthToken,
+  extractBearerToken,
+  requireHouseholdAuth,
+  pinLimiter,
+} = require('./security');
 require('dotenv').config();
 
 // Configure web-push
 if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
   webpush.setVapidDetails(
-    'mailto:test@test.com',
+    process.env.VAPID_SUBJECT || 'mailto:homesplit@example.com',
     process.env.VAPID_PUBLIC_KEY,
     process.env.VAPID_PRIVATE_KEY
   );
@@ -22,16 +31,14 @@ const port = process.env.PORT || 5000;
 // Security Middlewares
 app.use(helmet());
 app.use(compression());
-app.use(cors({
-  origin: function (origin, callback) {
-    // Safely reflect origin to support dynamic Vercel preview domains and production domain
-    callback(null, origin || '*');
-  },
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With'],
-  credentials: true
-}));
-app.use(express.json());
+app.use(cors(createCorsOptions()));
+app.use((err, req, res, next) => {
+  if (err && err.message === 'Origin not allowed by CORS') {
+    return res.status(403).json({ error: 'Origin not allowed by CORS' });
+  }
+  return next(err);
+});
+app.use(express.json({ limit: '100kb' }));
 
 // Rate Limiting
 const apiLimiter = rateLimit({
@@ -53,6 +60,46 @@ app.use('/api', (req, res, next) => {
 // Health Check Endpoint (Required for Render)
 app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Household PIN Auth Endpoints
+app.get('/api/auth/status', (req, res) => {
+  const pinConfigured = Boolean(process.env.HOUSEHOLD_PIN && process.env.HOUSEHOLD_PIN.trim());
+  const token = extractBearerToken(req);
+  const verified = pinConfigured && token ? verifyAuthToken(token).valid : false;
+  res.json({
+    authRequired: pinConfigured,
+    authenticated: verified,
+  });
+});
+
+app.post('/api/auth/verify', pinLimiter, (req, res) => {
+  const configuredPin = process.env.HOUSEHOLD_PIN && process.env.HOUSEHOLD_PIN.trim();
+  if (!configuredPin) {
+    return res.status(503).json({
+      error: 'Household PIN is not configured on the server.',
+    });
+  }
+
+  const { pin } = req.body || {};
+  if (!pin || typeof pin !== 'string' || !pin.trim()) {
+    return res.status(400).json({ error: 'PIN is required.' });
+  }
+
+  if (!constantTimeCompare(pin.trim(), configuredPin)) {
+    return res.status(401).json({ error: 'Incorrect Household PIN.' });
+  }
+
+  const signed = signAuthToken();
+  if (!signed) {
+    return res.status(500).json({ error: 'Failed to issue authentication token.' });
+  }
+
+  return res.json({
+    success: true,
+    token: signed.token,
+    expiresAt: signed.expiresAt,
+  });
 });
 
 // Original household members constant for verification and fallback
@@ -195,7 +242,7 @@ app.get('/api/members/archived', async (req, res) => {
   }
 });
 
-app.post('/api/members', async (req, res) => {
+app.post('/api/members', requireHouseholdAuth, async (req, res) => {
   const { name, move_in_date } = req.body;
   if (!name || typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'Member name is required' });
@@ -237,7 +284,7 @@ app.post('/api/members', async (req, res) => {
   }
 });
 
-app.put('/api/members/:id', async (req, res) => {
+app.put('/api/members/:id', requireHouseholdAuth, async (req, res) => {
   const { id } = req.params;
   const { name, move_in_date, move_out_date, status } = req.body;
 
@@ -393,10 +440,10 @@ const handleRestoreMember = async (req, res) => {
 };
 
 // Register both PATCH and POST aliases for member archive and restore
-app.patch('/api/members/:id/archive', handleArchiveMember);
-app.post('/api/members/:id/archive', handleArchiveMember);
-app.patch('/api/members/:id/restore', handleRestoreMember);
-app.post('/api/members/:id/restore', handleRestoreMember);
+app.patch('/api/members/:id/archive', requireHouseholdAuth, handleArchiveMember);
+app.post('/api/members/:id/archive', requireHouseholdAuth, handleArchiveMember);
+app.patch('/api/members/:id/restore', requireHouseholdAuth, handleRestoreMember);
+app.post('/api/members/:id/restore', requireHouseholdAuth, handleRestoreMember);
 
 // In-memory cache for static monthly_rent setting
 let cachedRent = null;
@@ -425,40 +472,133 @@ app.get('/api/settings', async (req, res) => {
   }
 });
 
-app.put('/api/settings', async (req, res) => {
-  const { monthly_rent } = req.body;
-  if (monthly_rent === undefined || monthly_rent < 0) {
-    return res.status(400).json({ error: 'Invalid rent amount' });
+app.put('/api/settings', requireHouseholdAuth, async (req, res) => {
+  const { monthly_rent } = req.body || {};
+  const parsedRent = Number(monthly_rent);
+  if (monthly_rent === undefined || monthly_rent === null || monthly_rent === '' || !Number.isFinite(parsedRent) || parsedRent < 0 || parsedRent > 10000000) {
+    return res.status(400).json({ error: 'Invalid rent amount. Must be a finite number >= 0.' });
   }
   try {
     await db.query(
       "INSERT INTO settings (setting_key, setting_value) VALUES ('monthly_rent', $1) ON CONFLICT(setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
-      [monthly_rent.toString()]
+      [parsedRent.toString()]
     );
-    cachedRent = parseFloat(monthly_rent);
-    res.json({ success: true, monthly_rent });
+    cachedRent = parsedRent;
+    res.json({ success: true, monthly_rent: parsedRent });
   } catch (error) {
     console.error('Failed to update settings:', error);
     res.status(500).json({ error: 'Failed to update settings' });
   }
 });
 
+// Helper to validate expense payload
+async function validateExpensePayload(body) {
+  const { item_name, amount, member_name, purchase_date, notes } = body || {};
+
+  if (!item_name || typeof item_name !== 'string' || !item_name.trim()) {
+    return { error: 'Item name is required.' };
+  }
+  const cleanItemName = item_name.trim();
+  if (cleanItemName.length > 255) {
+    return { error: 'Item name must be 255 characters or fewer.' };
+  }
+
+  const parsedAmount = Number(amount);
+  if (amount === undefined || amount === null || amount === '' || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 10000000) {
+    return { error: 'Amount must be a finite number greater than 0.' };
+  }
+
+  if (!member_name || typeof member_name !== 'string' || !member_name.trim()) {
+    return { error: 'Member name is required.' };
+  }
+  const cleanMemberName = member_name.trim();
+  if (cleanMemberName.length > 100) {
+    return { error: 'Member name must be 100 characters or fewer.' };
+  }
+
+  if (!purchase_date) {
+    return { error: 'Purchase date is required.' };
+  }
+  const dateObj = new Date(purchase_date);
+  if (isNaN(dateObj.getTime())) {
+    return { error: 'Invalid purchase date.' };
+  }
+
+  const cleanNotes = notes === undefined || notes === null ? '' : String(notes).trim();
+  if (cleanNotes.length > 1000) {
+    return { error: 'Notes must be 1000 characters or fewer.' };
+  }
+
+  // Validate member reference against members table
+  const allMembers = await getAllMembers();
+  const matchedMember = allMembers.find(m => m.name.toLowerCase() === cleanMemberName.toLowerCase());
+  if (!matchedMember) {
+    return { error: `Unknown member "${cleanMemberName}".` };
+  }
+
+  return {
+    cleanItemName,
+    parsedAmount: Math.round(parsedAmount * 100) / 100,
+    cleanMemberName: matchedMember.name,
+    memberId: matchedMember.id || null,
+    purchase_date,
+    month: dateObj.getMonth() + 1,
+    year: dateObj.getFullYear(),
+    cleanNotes,
+  };
+}
+
 // Expenses API
 app.get('/api/expenses', async (req, res) => {
   const { month, year, limit, offset } = req.query;
-  const limitClause = limit ? `LIMIT ${parseInt(limit)}` : '';
-  const offsetClause = offset ? `OFFSET ${parseInt(offset)}` : '';
+
+  let parsedMonth = null;
+  let parsedYear = null;
+  if (month !== undefined || year !== undefined) {
+    parsedMonth = parseInt(month, 10);
+    parsedYear = parseInt(year, 10);
+    if (!Number.isInteger(parsedMonth) || parsedMonth < 1 || parsedMonth > 12 || !Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+      return res.status(400).json({ error: 'Invalid month or year parameter.' });
+    }
+  }
+
+  let parsedLimit = null;
+  if (limit !== undefined && limit !== '') {
+    parsedLimit = parseInt(limit, 10);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 500) {
+      return res.status(400).json({ error: 'Invalid limit parameter. Must be an integer between 1 and 500.' });
+    }
+  }
+
+  let parsedOffset = null;
+  if (offset !== undefined && offset !== '') {
+    parsedOffset = parseInt(offset, 10);
+    if (!Number.isInteger(parsedOffset) || parsedOffset < 0) {
+      return res.status(400).json({ error: 'Invalid offset parameter. Must be a non-negative integer.' });
+    }
+  }
 
   try {
-    let result;
-    if (month && year) {
-      result = await db.query(
-        `SELECT * FROM expenses WHERE month = $1 AND year = $2 ORDER BY purchase_date DESC ${limitClause} ${offsetClause}`,
-        [parseInt(month), parseInt(year)]
-      );
-    } else {
-      result = await db.query(`SELECT * FROM expenses ORDER BY purchase_date DESC ${limitClause} ${offsetClause}`);
+    const params = [];
+    let sql = 'SELECT * FROM expenses';
+
+    if (parsedMonth !== null && parsedYear !== null) {
+      params.push(parsedMonth, parsedYear);
+      sql += ` WHERE month = $1 AND year = $2`;
     }
+
+    sql += ' ORDER BY purchase_date DESC';
+
+    if (parsedLimit !== null) {
+      params.push(parsedLimit);
+      sql += ` LIMIT $${params.length}`;
+    }
+    if (parsedOffset !== null) {
+      params.push(parsedOffset);
+      sql += ` OFFSET $${params.length}`;
+    }
+
+    const result = await db.query(sql, params);
     res.json(result.rows);
   } catch (error) {
     console.error('Failed to fetch expenses:', error);
@@ -466,34 +606,27 @@ app.get('/api/expenses', async (req, res) => {
   }
 });
 
-app.post('/api/expenses', async (req, res) => {
-  const { item_name, amount, member_name, purchase_date, notes } = req.body;
-  
-  if (!item_name || !amount || !member_name || !purchase_date) {
-    return res.status(400).json({ error: 'Missing required fields' });
-  }
-  
+app.post('/api/expenses', requireHouseholdAuth, async (req, res) => {
   try {
-    const dateObj = new Date(purchase_date);
-    const month = dateObj.getMonth() + 1;
-    const year = dateObj.getFullYear();
-    
-    // Resolve member_id if present in members table
-    const memberRes = await db.query("SELECT id FROM members WHERE name = $1", [member_name]);
-    const memberId = memberRes.rows.length > 0 ? memberRes.rows[0].id : null;
+    const validated = await validateExpensePayload(req.body);
+    if (validated.error) {
+      return res.status(400).json({ error: validated.error });
+    }
+
+    const { cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, month, year, cleanNotes } = validated;
 
     const result = await db.query(
       "INSERT INTO expenses (item_name, amount, member_name, member_id, purchase_date, notes, month, year) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
-      [item_name, parseFloat(amount), member_name, memberId, purchase_date, notes || '', month, year]
+      [cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, cleanNotes, month, year]
     );
 
     // Send push notifications asynchronously
     if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
-      db.query("SELECT subscription FROM push_subscriptions WHERE member_name != $1", [member_name])
+      db.query("SELECT subscription FROM push_subscriptions WHERE member_name != $1", [cleanMemberName])
         .then(subs => {
           const payload = JSON.stringify({
-            title: 'Shared Home Expense Tracker',
-            body: `${member_name} added ₹${parseFloat(amount).toLocaleString('en-IN', { maximumFractionDigits: 0 })} for ${item_name}`
+            title: 'HomeSplit',
+            body: `${cleanMemberName} added ₹${parsedAmount.toLocaleString('en-IN', { maximumFractionDigits: 0 })} for ${cleanItemName}`
           });
           
           const uniqueEndpoints = new Set();
@@ -504,22 +637,19 @@ app.post('/api/expenses', async (req, res) => {
             if (!sub || !sub.endpoint) return;
 
             if (uniqueEndpoints.has(sub.endpoint)) {
-              console.log('[PUSH] Skipped duplicate endpoint during send:', sub.endpoint.substring(0, 40) + '...');
               return;
             }
             uniqueEndpoints.add(sub.endpoint);
             attemptCount++;
 
             webpush.sendNotification(sub, payload).catch(error => {
-              console.error('Error sending notification, possible expired subscription:', error);
               if (error.statusCode === 410 || error.statusCode === 404) {
                 db.query("DELETE FROM push_subscriptions WHERE subscription->>'endpoint' = $1", [sub.endpoint])
-                  .then(() => console.log('[PUSH] Cleaned up expired subscription:', sub.endpoint.substring(0, 40) + '...'))
                   .catch(console.error);
               }
             });
           });
-          console.log(`[PUSH] Triggered notifications for ${attemptCount} unique devices (Excluded ${subs.rows.length - attemptCount} duplicates).`);
+          console.log(`[PUSH] Triggered notifications for ${attemptCount} unique devices.`);
         })
         .catch(err => console.error('Error fetching subscriptions:', err));
     }
@@ -531,22 +661,29 @@ app.post('/api/expenses', async (req, res) => {
   }
 });
 
-app.put('/api/expenses/:id', async (req, res) => {
-  const { id } = req.params;
-  const { item_name, amount, member_name, purchase_date, notes } = req.body;
-  
-  try {
-    const dateObj = new Date(purchase_date);
-    const month = dateObj.getMonth() + 1;
-    const year = dateObj.getFullYear();
+app.put('/api/expenses/:id', requireHouseholdAuth, async (req, res) => {
+  const expenseId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(expenseId) || expenseId <= 0) {
+    return res.status(400).json({ error: 'Invalid expense ID.' });
+  }
 
-    const memberRes = await db.query("SELECT id FROM members WHERE name = $1", [member_name]);
-    const memberId = memberRes.rows.length > 0 ? memberRes.rows[0].id : null;
-    
-    await db.query(
-      "UPDATE expenses SET item_name = $1, amount = $2, member_name = $3, member_id = $4, purchase_date = $5, notes = $6, month = $7, year = $8 WHERE id = $9",
-      [item_name, parseFloat(amount), member_name, memberId, purchase_date, notes || '', month, year, id]
+  try {
+    const validated = await validateExpensePayload(req.body);
+    if (validated.error) {
+      return res.status(400).json({ error: validated.error });
+    }
+
+    const { cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, month, year, cleanNotes } = validated;
+
+    const result = await db.query(
+      "UPDATE expenses SET item_name = $1, amount = $2, member_name = $3, member_id = $4, purchase_date = $5, notes = $6, month = $7, year = $8 WHERE id = $9 RETURNING id",
+      [cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, cleanNotes, month, year, expenseId]
     );
+
+    if (!result.rows || result.rows.length === 0) {
+      return res.status(404).json({ error: 'Expense not found.' });
+    }
+
     res.json({ success: true });
   } catch (error) {
     console.error('Failed to update expense:', error);
@@ -554,10 +691,17 @@ app.put('/api/expenses/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/expenses/:id', async (req, res) => {
-  const { id } = req.params;
+app.delete('/api/expenses/:id', requireHouseholdAuth, async (req, res) => {
+  const expenseId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(expenseId) || expenseId <= 0) {
+    return res.status(400).json({ error: 'Invalid expense ID.' });
+  }
+
   try {
-    await db.query("DELETE FROM expenses WHERE id = $1", [id]);
+    const result = await db.query("DELETE FROM expenses WHERE id = $1 RETURNING id", [expenseId]);
+    if (!result.rows || result.rows.length === 0) {
+      return res.status(404).json({ error: 'Expense not found.' });
+    }
     res.json({ success: true });
   } catch (error) {
     console.error('Failed to delete expense:', error);
@@ -568,8 +712,12 @@ app.delete('/api/expenses/:id', async (req, res) => {
 // Settlement API
 app.get('/api/reports/settlement', async (req, res) => {
   const { month, year } = req.query;
-  const targetMonth = month ? parseInt(month) : (new Date().getMonth() + 1);
-  const targetYear = year ? parseInt(year) : new Date().getFullYear();
+  const targetMonth = month ? parseInt(month, 10) : (new Date().getMonth() + 1);
+  const targetYear = year ? parseInt(year, 10) : new Date().getFullYear();
+
+  if (!Number.isInteger(targetMonth) || targetMonth < 1 || targetMonth > 12 || !Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100) {
+    return res.status(400).json({ error: 'Invalid month or year parameter.' });
+  }
 
   try {
     // Fetch rent, expenses, and members in parallel
@@ -625,28 +773,44 @@ app.get('/api/reports/settlement', async (req, res) => {
       memberSpending[exp.member_name] = (memberSpending[exp.member_name] || 0) + amt;
     });
 
-    const totalHouseExpense = totalSharedExpense + rent;
-    // Exclude archived members from current household equal rent split; active members share rent equally
+    // Separate Monthly Rent from Shared Expenses:
+    // - Monthly Rent has no single recorded payer, so each active member owes rentPerPerson.
+    // - Shared Expenses have actual payers, so sharedBalance = spent - sharedPerPerson sums to 0.
     const shareCount = isCurrentOrFuture ? Math.max(1, activeMembers.length) : Math.max(1, roster.length);
-    const perPersonShare = totalHouseExpense / shareCount;
+    const rentPerPerson = rent / shareCount;
+    const sharedPerPerson = totalSharedExpense / shareCount;
+    const totalHouseExpense = totalSharedExpense + rent;
+    const perPersonShare = sharedPerPerson + rentPerPerson;
 
     const balances = roster.map(member => {
       const spent = memberSpending[member] || 0;
       const isActiveInSplit = isCurrentOrFuture ? activeMembers.some(m => m.name === member) : true;
-      const share = isActiveInSplit ? perPersonShare : 0;
-      const balance = spent - share;
+      const sharedShare = isActiveInSplit ? sharedPerPerson : 0;
+      const rentShare = isActiveInSplit ? rentPerPerson : 0;
+      const share = sharedShare + rentShare;
+      const sharedBalance = spent - sharedShare;
+      const totalObligation = spent - share;
+
       return {
         member,
         spent,
+        sharedShare,
+        rentShare,
         share,
-        balance,
-        status: balance > 0 ? 'Receive' : (balance < 0 ? 'Pay' : 'Settled')
+        sharedBalance,
+        totalObligation,
+        balance: sharedBalance,
+        status: sharedBalance > 0.01 ? 'Receive' : (sharedBalance < -0.01 ? 'Pay' : 'Settled')
       };
     });
 
-    // Generate settlement suggestions (optimized)
-    let debtors = balances.filter(b => b.balance < -0.01).map(b => ({ name: b.member, amount: Math.abs(b.balance) }));
-    let creditors = balances.filter(b => b.balance > 0.01).map(b => ({ name: b.member, amount: b.balance }));
+    // Generate peer-to-peer settlement suggestions strictly from shared expenses (zero-sum)
+    let debtors = balances
+      .filter(b => b.sharedBalance < -0.01)
+      .map(b => ({ name: b.member, amount: Math.abs(b.sharedBalance) }));
+    let creditors = balances
+      .filter(b => b.sharedBalance > 0.01)
+      .map(b => ({ name: b.member, amount: b.sharedBalance }));
     
     // Sort descending to settle largest debts first (minimizes transaction count)
     debtors.sort((a, b) => b.amount - a.amount);
@@ -679,6 +843,9 @@ app.get('/api/reports/settlement', async (req, res) => {
       monthlyRent: rent,
       totalHouseExpense,
       perPersonShare,
+      rentPerPerson,
+      sharedPerPerson,
+      shareCount,
       balances,
       suggestions
     });
@@ -692,8 +859,12 @@ app.get('/api/reports/settlement', async (req, res) => {
 app.get('/api/reports/dashboard/:memberId', async (req, res) => {
   const memberId = req.params.memberId;
   const { month, year } = req.query;
-  const targetMonth = month ? parseInt(month) : (new Date().getMonth() + 1);
-  const targetYear = year ? parseInt(year) : new Date().getFullYear();
+  const targetMonth = month ? parseInt(month, 10) : (new Date().getMonth() + 1);
+  const targetYear = year ? parseInt(year, 10) : new Date().getFullYear();
+
+  if (!Number.isInteger(targetMonth) || targetMonth < 1 || targetMonth > 12 || !Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100) {
+    return res.status(400).json({ error: 'Invalid month or year parameter.' });
+  }
   
   try {
     const [rent, expensesRes, allMembers, activeMembers] = await Promise.all([
@@ -748,13 +919,17 @@ app.get('/api/reports/dashboard/:memberId', async (req, res) => {
       }
     });
 
-    const totalHouseExpense = totalSharedExpense + rent;
     const shareCount = isCurrentOrFuture ? Math.max(1, activeMembers.length) : Math.max(1, roster.length);
-    const perPersonShare = totalHouseExpense / shareCount;
+    const rentPerPerson = rent / shareCount;
+    const sharedPerPerson = totalSharedExpense / shareCount;
+    const totalHouseExpense = totalSharedExpense + rent;
+    const perPersonShare = sharedPerPerson + rentPerPerson;
 
     const isMemberInSplit = isCurrentOrFuture ? activeMembers.some(m => m.name === memberId) : roster.includes(memberId);
-    const memberShare = isMemberInSplit ? perPersonShare : 0;
-    const memberBalance = memberTotalSpent - memberShare;
+    const memberSharedShare = isMemberInSplit ? sharedPerPerson : 0;
+    const memberRentShare = isMemberInSplit ? rentPerPerson : 0;
+    const memberSharedBalance = memberTotalSpent - memberSharedShare;
+    const memberTotalObligation = memberTotalSpent - (memberSharedShare + memberRentShare);
     
     // Percentage contribution
     const contributionPercentage = totalSharedExpense > 0 
@@ -766,8 +941,15 @@ app.get('/api/reports/dashboard/:memberId', async (req, res) => {
       monthlyRent: rent,
       totalHouseExpense,
       perPersonShare,
+      rentPerPerson,
+      sharedPerPerson,
+      shareCount,
       memberTotalSpent,
-      memberBalance,
+      memberSharedShare,
+      memberRentShare,
+      memberSharedBalance,
+      memberTotalObligation,
+      memberBalance: memberSharedBalance,
       contributionPercentage,
       recentExpenses: expenses.slice(0, 10),
       memberSpending: Object.keys(memberSpending).map(name => ({
@@ -823,38 +1005,51 @@ app.get('/api/reports/monthly-analytics', async (req, res) => {
 
 // Push Notifications API
 app.get('/api/notifications/vapidPublicKey', (req, res) => {
-  res.json({ publicKey: process.env.VAPID_PUBLIC_KEY });
+  res.json({ publicKey: process.env.VAPID_PUBLIC_KEY || null });
 });
 
-app.post('/api/notifications/subscribe', async (req, res) => {
-  const { member_name, subscription } = req.body;
-  if (!member_name || !subscription) {
+app.post('/api/notifications/subscribe', requireHouseholdAuth, async (req, res) => {
+  const { member_name, memberName, subscription } = req.body || {};
+  const resolvedMemberName = typeof member_name === 'string' && member_name.trim()
+    ? member_name.trim()
+    : (typeof memberName === 'string' && memberName.trim() ? memberName.trim() : '');
+
+  if (!resolvedMemberName || !subscription || typeof subscription !== 'object') {
     return res.status(400).json({ error: 'Missing member_name or subscription' });
+  }
+  if (resolvedMemberName.length > 100) {
+    return res.status(400).json({ error: 'Invalid member_name length' });
+  }
+
+  const endpoint = subscription.endpoint;
+  if (!endpoint || typeof endpoint !== 'string') {
+    return res.status(400).json({ error: 'Invalid subscription endpoint' });
+  }
+  try {
+    const endpointUrl = new URL(endpoint);
+    if (endpointUrl.protocol !== 'https:') {
+      return res.status(400).json({ error: 'Subscription endpoint must use HTTPS' });
+    }
+  } catch (_e) {
+    return res.status(400).json({ error: 'Malformed subscription endpoint URL' });
+  }
+
+  if (!subscription.keys || typeof subscription.keys.p256dh !== 'string' || typeof subscription.keys.auth !== 'string') {
+    return res.status(400).json({ error: 'Invalid subscription keys' });
   }
 
   try {
-    const endpoint = subscription.endpoint;
-    if (!endpoint) {
-      return res.status(400).json({ error: 'Invalid subscription endpoint' });
-    }
-
     // Delete any existing subscription with the same endpoint to ensure uniqueness
-    // This handles both re-subscribing on the same device and switching members on same device
-    const delResult = await db.query(
+    await db.query(
       "DELETE FROM push_subscriptions WHERE subscription->>'endpoint' = $1",
       [endpoint]
     );
-    
-    if (delResult.rowCount > 0) {
-      console.log(`[PUSH] Removed ${delResult.rowCount} existing subscription(s) for endpoint: ${endpoint.substring(0, 40)}...`);
-    }
 
     await db.query(
       "INSERT INTO push_subscriptions (member_name, subscription) VALUES ($1, $2)",
-      [member_name, subscription]
+      [resolvedMemberName, subscription]
     );
     
-    console.log(`[PUSH] New subscription saved for ${member_name}`);
     res.status(201).json({ success: true });
   } catch (error) {
     console.error('Failed to save subscription:', error);
@@ -862,18 +1057,21 @@ app.post('/api/notifications/subscribe', async (req, res) => {
   }
 });
 
-app.post('/api/notifications/unsubscribe', async (req, res) => {
-  const { member_name, endpoint } = req.body;
-  if (!member_name || !endpoint) {
+app.post('/api/notifications/unsubscribe', requireHouseholdAuth, async (req, res) => {
+  const { member_name, memberName, endpoint } = req.body || {};
+  const resolvedMemberName = typeof member_name === 'string' && member_name.trim()
+    ? member_name.trim()
+    : (typeof memberName === 'string' && memberName.trim() ? memberName.trim() : '');
+
+  if (!resolvedMemberName || !endpoint || typeof endpoint !== 'string') {
     return res.status(400).json({ error: 'Missing member_name or endpoint' });
   }
 
   try {
-    const delResult = await db.query(
+    await db.query(
       "DELETE FROM push_subscriptions WHERE member_name = $1 AND subscription->>'endpoint' = $2",
-      [member_name, endpoint]
+      [resolvedMemberName, endpoint]
     );
-    console.log(`[PUSH] Unsubscribed ${member_name}. Rows removed: ${delResult.rowCount}`);
     res.json({ success: true });
   } catch (error) {
     console.error('Failed to unsubscribe:', error);
