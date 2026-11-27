@@ -50,11 +50,11 @@ export default function Dashboard() {
     return <DashboardSkeleton />;
   }
 
-  const displayBalance = stats.memberSharedBalance !== undefined ? stats.memberSharedBalance : stats.memberBalance;
+  const displayBalance = stats.memberTotalObligation !== undefined ? stats.memberTotalObligation : stats.memberBalance;
   const isOwed = displayBalance > 0.01;
   const owes = displayBalance < -0.01;
-  const sharedShare = stats.memberSharedShare !== undefined ? stats.memberSharedShare : stats.perPersonShare;
-  const rentShare = stats.memberRentShare !== undefined ? stats.memberRentShare : (stats.rentPerPerson || 0);
+  const equalShare = stats.perPersonShare !== undefined ? stats.perPersonShare : 0;
+  const houseTotal = stats.totalHouseExpense !== undefined ? stats.totalHouseExpense : stats.totalSharedExpense;
   
   const maxAmount = stats ? Math.max(...stats.memberSpending.map(m => parseFloat(m.amount))) : 0;
 
@@ -92,21 +92,17 @@ export default function Dashboard() {
               </div>
               
               <p className="text-white/95 font-bold text-sm mt-1">
-                {owes ? 'You owe on shared expenses' : isOwed ? 'You will receive from roommates' : 'Shared expenses settled'}
+                {owes ? 'You need to pay' : isOwed ? 'You will receive' : 'You are completely settled'}
               </p>
 
-              <div className="grid grid-cols-3 gap-3 mt-8 pt-6 border-t border-white/20">
+              <div className="grid grid-cols-2 gap-4 mt-8 pt-6 border-t border-white/20">
                 <div>
-                  <p className="text-white/75 text-[10px] font-bold uppercase tracking-widest">Contributed</p>
-                  <p className="font-bold mt-1 text-base"><AnimatedNumber value={stats.memberTotalSpent} prefix="₹" /></p>
+                  <p className="text-white/75 text-[10px] font-bold uppercase tracking-widest">Total Contributed</p>
+                  <p className="font-bold mt-1 text-lg"><AnimatedNumber value={stats.memberTotalSpent} prefix="₹" /></p>
                 </div>
                 <div>
-                  <p className="text-white/75 text-[10px] font-bold uppercase tracking-widest">Shared Share</p>
-                  <p className="font-bold mt-1 text-base"><AnimatedNumber value={sharedShare} prefix="₹" /></p>
-                </div>
-                <div>
-                  <p className="text-white/75 text-[10px] font-bold uppercase tracking-widest">Rent Share</p>
-                  <p className="font-bold mt-1 text-base"><AnimatedNumber value={rentShare} prefix="₹" /></p>
+                  <p className="text-white/75 text-[10px] font-bold uppercase tracking-widest">Your Equal Share</p>
+                  <p className="font-bold mt-1 text-lg"><AnimatedNumber value={equalShare} prefix="₹" /></p>
                 </div>
               </div>
             </div>
@@ -115,8 +111,8 @@ export default function Dashboard() {
           {/* Stats Mini Grid */}
           <div className="grid grid-cols-2 gap-4">
             <div className="apple-card !p-4 flex flex-col justify-center items-center text-center">
-              <p className="text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-1">Shared Total</p>
-              <p className="text-xl font-black text-apple-text"><AnimatedNumber value={stats.totalSharedExpense} prefix="₹" /></p>
+              <p className="text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-1">House Total</p>
+              <p className="text-xl font-black text-apple-text"><AnimatedNumber value={houseTotal} prefix="₹" /></p>
             </div>
             <div className="apple-card !p-4 flex flex-col justify-center items-center text-center">
               <p className="text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-1">Your Contribution</p>
