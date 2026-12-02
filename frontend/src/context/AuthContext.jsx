@@ -103,6 +103,31 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  // Proactively lock session on app focus/resume if the 7-day token has expired
+  useEffect(() => {
+    const checkExpiredTokenOnFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      try {
+        const storedToken = localStorage.getItem(TOKEN_KEY);
+        const exp = Number(localStorage.getItem(EXP_KEY) || 0);
+        if ((storedToken && (!exp || Date.now() >= exp)) || (token && !storedToken)) {
+          clearSession(true);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    window.addEventListener('focus', checkExpiredTokenOnFocus);
+    document.addEventListener('visibilitychange', checkExpiredTokenOnFocus);
+    return () => {
+      window.removeEventListener('focus', checkExpiredTokenOnFocus);
+      document.removeEventListener('visibilitychange', checkExpiredTokenOnFocus);
+    };
+  }, [token, clearSession]);
+
   return (
     <AuthContext.Provider
       value={{

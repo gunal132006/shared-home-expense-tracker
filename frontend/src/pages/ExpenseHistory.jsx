@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { Search, Filter, Trash2, AlertTriangle, Edit3, Download, X, History, Lock } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
@@ -22,9 +22,10 @@ export default function ExpenseHistory() {
   const [search, setSearch] = useState('');
   const [filterMember, setFilterMember] = useState(location.state?.filterMember || 'All');
 
-  // Delete state
+  // Delete state & Undo toast state
   const [deletingExpense, setDeletingExpense] = useState(null);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [undoItem, setUndoItem] = useState(null);
+  const pendingDeletesRef = useRef(new Map());
 
   // Edit state
   const [editingExpense, setEditingExpense] = useState(null);
@@ -35,7 +36,6 @@ export default function ExpenseHistory() {
     purchase_date: '',
     notes: '',
   });
-  const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [confirmSettledEditOpen, setConfirmSettledEditOpen] = useState(false);
 
   // PDF export state
@@ -71,18 +71,7 @@ export default function ExpenseHistory() {
     enabled: Boolean(editingExpense?.id),
   });
 
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        if (deletingExpense && !isDeleting) setDeletingExpense(null);
-        if (editingExpense && !isSavingEdit) setEditingExpense(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [deletingExpense, isDeleting, editingExpense, isSavingEdit]);
-
-  const invalidateFinancialCaches = () => {
+  const invalidateFinancialCaches = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['expenses'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     queryClient.invalidateQueries({ queryKey: ['settlement'] });
@@ -97,7 +86,88 @@ export default function ExpenseHistory() {
     } catch {
       // Ignore BroadcastChannel errors
     }
-  };
+  }, [queryClient]);
+
+  const editExpenseMutation = useMutation({
+    mutationFn: async ({ id, payload }) => {
+      const res = await axios.put(`/api/expenses/${id}`, payload);
+      return res.data;
+    },
+    onMutate: async ({ id, payload }) => {
+      const targetQueryKey = ['expenses', activeMonth, activeYear];
+      await queryClient.cancelQueries({ queryKey: targetQueryKey });
+      const previousExpenses = queryClient.getQueryData(targetQueryKey);
+
+      const editedMonthKey = getMonthKeyFromDate(payload.purchase_date);
+      const currentMonthKey = `${activeYear}-${String(activeMonth).padStart(2, '0')}`;
+
+      queryClient.setQueryData(targetQueryKey, (old = []) => {
+        if (!Array.isArray(old)) return old;
+        if (editedMonthKey && editedMonthKey !== currentMonthKey) {
+          return old.filter(exp => exp.id !== id);
+        }
+        return old.map(exp =>
+          exp.id === id
+            ? {
+                ...exp,
+                item_name: payload.item_name,
+                amount: payload.amount,
+                member_name: payload.member_name,
+                purchase_date: payload.purchase_date,
+                notes: payload.notes,
+              }
+            : exp
+        );
+      });
+
+      setConfirmSettledEditOpen(false);
+      setEditingExpense(null);
+      triggerHaptic('success');
+      toast.success('Expense updated');
+
+      return { previousExpenses, targetQueryKey };
+    },
+    onError: (error, _variables, context) => {
+      if (context?.previousExpenses !== undefined) {
+        queryClient.setQueryData(context.targetQueryKey, context.previousExpenses);
+      }
+      triggerHaptic('error');
+      toast.error(error?.response?.data?.error || 'Failed to update expense');
+    },
+    onSettled: (_data, _error, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['expense-history', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['frequent-items'] });
+      invalidateFinancialCaches();
+    },
+  });
+
+  const isSavingEdit = editExpenseMutation.isPending;
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (deletingExpense) setDeletingExpense(null);
+        if (editingExpense && !isSavingEdit) setEditingExpense(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deletingExpense, editingExpense, isSavingEdit]);
+
+  // Flush any pending un-undone deletes if user navigates away before the 4s timer fires
+  useEffect(() => {
+    const pendingMap = pendingDeletesRef.current;
+    return () => {
+      pendingMap.forEach((entry) => {
+        clearTimeout(entry.timerId);
+        axios
+          .delete(`/api/expenses/${entry.expense.id}`)
+          .then(() => invalidateFinancialCaches())
+          .catch(() => {});
+      });
+      pendingMap.clear();
+    };
+  }, [invalidateFinancialCaches]);
 
   const openEditModal = (expense) => {
     triggerHaptic('light');
@@ -118,28 +188,16 @@ export default function ExpenseHistory() {
     const cleanName = editForm.item_name.trim();
     const parsedAmount = Number(editForm.amount);
 
-    setIsSavingEdit(true);
-    setConfirmSettledEditOpen(false);
-    try {
-      await axios.put(`/api/expenses/${editingExpense.id}`, {
+    editExpenseMutation.mutate({
+      id: editingExpense.id,
+      payload: {
         item_name: cleanName,
         amount: parsedAmount,
         member_name: editForm.member_name,
         purchase_date: editForm.purchase_date,
         notes: editForm.notes.trim(),
-      });
-      triggerHaptic('success');
-      toast.success('Expense updated');
-      queryClient.invalidateQueries({ queryKey: ['expense-history', editingExpense.id] });
-      queryClient.invalidateQueries({ queryKey: ['frequent-items'] });
-      invalidateFinancialCaches();
-      setEditingExpense(null);
-    } catch (error) {
-      triggerHaptic('error');
-      toast.error(error?.response?.data?.error || 'Failed to update expense');
-    } finally {
-      setIsSavingEdit(false);
-    }
+      },
+    });
   };
 
   const handleSaveEdit = async (e) => {
@@ -176,21 +234,70 @@ export default function ExpenseHistory() {
     await performSaveEdit();
   };
 
+  const restoreExpenseToCache = (queryKey, expense, originalIndex) => {
+    queryClient.setQueryData(queryKey, (old = []) => {
+      if (!Array.isArray(old)) return [expense];
+      if (old.some((e) => e.id === expense.id)) return old;
+      const copy = [...old];
+      const insertAt = Math.min(Math.max(0, originalIndex), copy.length);
+      copy.splice(insertAt, 0, expense);
+      return copy;
+    });
+  };
+
+  const handleUndoDelete = (expenseId) => {
+    const entry = pendingDeletesRef.current.get(expenseId);
+    if (!entry) return;
+    clearTimeout(entry.timerId);
+    pendingDeletesRef.current.delete(expenseId);
+    restoreExpenseToCache(entry.queryKey, entry.expense, entry.originalIndex);
+    setUndoItem((curr) => (curr?.id === expenseId ? null : curr));
+    triggerHaptic('light');
+    toast.success('Expense restored');
+  };
+
   const confirmDelete = async () => {
-    if (!deletingExpense || isDeleting) return;
-    setIsDeleting(true);
-    try {
-      await axios.delete(`/api/expenses/${deletingExpense.id}`);
-      triggerHaptic('success');
-      toast.success('Expense deleted');
-      invalidateFinancialCaches();
-      setDeletingExpense(null);
-    } catch {
-      triggerHaptic('error');
-      toast.error('Failed to delete expense');
-    } finally {
-      setIsDeleting(false);
-    }
+    if (!deletingExpense) return;
+    const target = deletingExpense;
+    const targetQueryKey = ['expenses', activeMonth, activeYear];
+
+    await queryClient.cancelQueries({ queryKey: targetQueryKey });
+    const currentList = queryClient.getQueryData(targetQueryKey) || [];
+    const originalIndex = Array.isArray(currentList)
+      ? currentList.findIndex((e) => e.id === target.id)
+      : 0;
+
+    queryClient.setQueryData(targetQueryKey, (old = []) =>
+      Array.isArray(old) ? old.filter((e) => e.id !== target.id) : old
+    );
+
+    setDeletingExpense(null);
+    triggerHaptic('success');
+    setUndoItem({ id: target.id, itemName: target.item_name });
+
+    const existing = pendingDeletesRef.current.get(target.id);
+    if (existing) clearTimeout(existing.timerId);
+
+    const timerId = setTimeout(async () => {
+      pendingDeletesRef.current.delete(target.id);
+      setUndoItem((curr) => (curr?.id === target.id ? null : curr));
+      try {
+        await axios.delete(`/api/expenses/${target.id}`);
+        queryClient.invalidateQueries({ queryKey: ['frequent-items'] });
+        invalidateFinancialCaches();
+      } catch {
+        restoreExpenseToCache(targetQueryKey, target, originalIndex);
+        triggerHaptic('error');
+        toast.error('Failed to delete expense');
+      }
+    }, 4000);
+
+    pendingDeletesRef.current.set(target.id, {
+      expense: target,
+      timerId,
+      queryKey: targetQueryKey,
+      originalIndex,
+    });
   };
 
   const handleExportPdf = async () => {
@@ -596,7 +703,6 @@ export default function ExpenseHistory() {
                 <button
                   type="button"
                   onClick={() => setDeletingExpense(null)}
-                  disabled={isDeleting}
                   className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
                 >
                   Cancel
@@ -604,10 +710,9 @@ export default function ExpenseHistory() {
                 <button
                   type="button"
                   onClick={confirmDelete}
-                  disabled={isDeleting}
                   className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-red text-white shadow-apple active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-red"
                 >
-                  {isDeleting ? 'Deleting...' : 'Delete'}
+                  Delete
                 </button>
               </div>
             </motion.div>
@@ -666,6 +771,32 @@ export default function ExpenseHistory() {
           </div>
         </div>
       )}
+      {/* Floating Delete Undo Toast above BottomNav */}
+      <AnimatePresence>
+        {undoItem && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            role="status"
+            aria-live="polite"
+            className="fixed left-4 right-4 bottom-[calc(env(safe-area-inset-bottom,0px)+8rem)] z-[120] max-w-md mx-auto"
+          >
+            <div className="bg-[#1D1D1F] dark:bg-white text-white dark:text-[#1D1D1F] rounded-full px-5 py-3 shadow-apple-xl border border-white/10 dark:border-black/10 flex items-center justify-between gap-3">
+              <span className="text-sm font-semibold truncate">
+                Expense deleted
+              </span>
+              <button
+                type="button"
+                onClick={() => handleUndoDelete(undoItem.id)}
+                className="shrink-0 min-h-[36px] px-4 py-1.5 rounded-full bg-apple-blue text-white font-bold text-xs active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                Undo
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

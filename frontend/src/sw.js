@@ -1,10 +1,18 @@
-import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
+import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from 'workbox-precaching';
+import { NavigationRoute, registerRoute } from 'workbox-routing';
 
 // Clean up outdated precache entries from older versions
 cleanupOutdatedCaches();
 
 // Precache everything injected by Vite
 precacheAndRoute(self.__WB_MANIFEST);
+
+// SPA Navigation Fallback for offline deep links while excluding /api/ and /.well-known/
+const navigationHandler = createHandlerBoundToURL('/index.html');
+const navigationRoute = new NavigationRoute(navigationHandler, {
+  denylist: [/^\/api\//, /^\/\.well-known\//],
+});
+registerRoute(navigationRoute);
 
 // Activate updated Service Worker only when requested by the app (prevents interrupting active forms)
 self.addEventListener('message', (event) => {

@@ -33,6 +33,34 @@ export default defineConfig({
             type: 'image/png',
             purpose: 'any maskable'
           }
+        ],
+        shortcuts: [
+          {
+            name: 'Add Expense',
+            short_name: 'Add',
+            description: 'Log a new shared household expense',
+            url: '/add',
+            icons: [
+              {
+                src: '/pwa-192x192.png',
+                sizes: '192x192',
+                type: 'image/png'
+              }
+            ]
+          },
+          {
+            name: 'Settlement',
+            short_name: 'Settle',
+            description: 'View monthly rent and shared expense settlement',
+            url: '/settlement',
+            icons: [
+              {
+                src: '/pwa-192x192.png',
+                sizes: '192x192',
+                type: 'image/png'
+              }
+            ]
+          }
         ]
       }
     })

@@ -1,6 +1,6 @@
-import { useEffect, useRef, Suspense, lazy } from 'react';
+import { useEffect, useRef, useState, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Plus, List, ArrowLeftRight, Settings } from 'lucide-react';
+import { Home, Plus, List, ArrowLeftRight, Settings, RefreshCw } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -297,6 +297,134 @@ function PageWrapper({ children, isModal }) {
   );
 }
 
+function AppShell({ scrollContainerRef }) {
+  const location = useLocation();
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const touchStartYRef = useRef(null);
+  const isPullingRef = useRef(false);
+
+  const canPullToRefresh = () => {
+    if (location.pathname === '/add' || isRefreshing) return false;
+    if (typeof document !== 'undefined' && document.querySelector('[role="dialog"]')) return false;
+    const windowAtTop = typeof window === 'undefined' || window.scrollY <= 0;
+    const containerAtTop = !scrollContainerRef.current || scrollContainerRef.current.scrollTop <= 0;
+    return windowAtTop && containerAtTop;
+  };
+
+  const handleTouchStart = (e) => {
+    if (!e.touches || e.touches.length !== 1 || !canPullToRefresh()) {
+      touchStartYRef.current = null;
+      isPullingRef.current = false;
+      return;
+    }
+    touchStartYRef.current = e.touches[0].clientY;
+    isPullingRef.current = true;
+  };
+
+  const handleTouchMove = (e) => {
+    if (!isPullingRef.current || touchStartYRef.current === null || !e.touches || e.touches.length !== 1) return;
+    if (!canPullToRefresh()) {
+      isPullingRef.current = false;
+      setPullDistance(0);
+      return;
+    }
+    const deltaY = e.touches[0].clientY - touchStartYRef.current;
+    if (deltaY > 0) {
+      setPullDistance(Math.min(84, deltaY * 0.45));
+    } else {
+      isPullingRef.current = false;
+      setPullDistance(0);
+    }
+  };
+
+  const handleTouchEnd = async () => {
+    if (!isPullingRef.current) return;
+    isPullingRef.current = false;
+    touchStartYRef.current = null;
+
+    if (pullDistance >= 56 && canPullToRefresh()) {
+      setIsRefreshing(true);
+      setPullDistance(48);
+      triggerHaptic('light');
+      try {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['expenses'] }),
+          queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+          queryClient.invalidateQueries({ queryKey: ['settlement'] }),
+          queryClient.invalidateQueries({ queryKey: ['monthly-analytics'] }),
+          queryClient.invalidateQueries({ queryKey: ['settled-months'] }),
+        ]);
+      } finally {
+        setTimeout(() => {
+          setIsRefreshing(false);
+          setPullDistance(0);
+        }, 350);
+      }
+    } else {
+      setPullDistance(0);
+    }
+  };
+
+  const showIndicator = pullDistance > 10 || isRefreshing;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.35 }}
+      className="min-h-[100dvh] w-full max-w-md md:max-w-3xl lg:max-w-5xl mx-auto bg-apple-bg relative selection:bg-apple-blue/20 flex flex-col md:shadow-2xl overflow-x-hidden transition-colors duration-300"
+    >
+      <Toaster position="top-center" toastOptions={{ 
+        className: '!bg-[#1D1D1F] dark:!bg-white dark:!text-[#1D1D1F] !text-white !rounded-full !px-6 !py-3 font-semibold text-sm backdrop-blur-md border border-white/10 dark:border-black/10 shadow-apple-lg',
+        duration: 3000
+      }} />
+      <PinModal />
+      <SwUpdatePrompt />
+      <OfflineBanner />
+      <ServerWakeBanner />
+      <TopMemberSelector />
+      <main
+        ref={scrollContainerRef}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        className="flex-1 overflow-y-auto pb-36 relative"
+      >
+        {showIndicator && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-center overflow-hidden transition-all duration-150"
+            style={{ height: `${Math.max(36, pullDistance)}px` }}
+          >
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-apple-card border border-apple-border/60 shadow-sm text-xs font-bold text-apple-textMuted">
+              <RefreshCw
+                size={13}
+                className={`text-apple-blue ${isRefreshing ? 'animate-spin' : ''}`}
+                style={!isRefreshing ? { transform: `rotate(${Math.round(pullDistance * 4)}deg)` } : undefined}
+                aria-hidden="true"
+              />
+              <span>
+                {isRefreshing
+                  ? 'Refreshing...'
+                  : pullDistance >= 56
+                    ? 'Release to refresh'
+                    : 'Pull to refresh'}
+              </span>
+            </div>
+          </div>
+        )}
+        <Suspense fallback={<DashboardSkeleton />}>
+          <AnimatedRoutes />
+        </Suspense>
+      </main>
+      <BottomNav />
+    </motion.div>
+  );
+}
+
 function App() {
   const scrollContainerRef = useRef(null);
 
@@ -311,28 +439,7 @@ function App() {
               <MonthProvider>
                 <Router>
                   <ScrollToTop scrollContainerRef={scrollContainerRef} />
-                  <motion.div 
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ duration: 0.35 }}
-                    className="min-h-[100dvh] w-full max-w-md md:max-w-3xl lg:max-w-5xl mx-auto bg-apple-bg relative selection:bg-apple-blue/20 flex flex-col md:shadow-2xl overflow-x-hidden transition-colors duration-300"
-                  >
-                    <Toaster position="top-center" toastOptions={{ 
-                      className: '!bg-[#1D1D1F] dark:!bg-white dark:!text-[#1D1D1F] !text-white !rounded-full !px-6 !py-3 font-semibold text-sm backdrop-blur-md border border-white/10 dark:border-black/10 shadow-apple-lg',
-                      duration: 3000
-                    }} />
-                    <PinModal />
-                    <SwUpdatePrompt />
-                    <OfflineBanner />
-                    <ServerWakeBanner />
-                    <TopMemberSelector />
-                    <main ref={scrollContainerRef} className="flex-1 overflow-y-auto pb-36">
-                      <Suspense fallback={<DashboardSkeleton />}>
-                        <AnimatedRoutes />
-                      </Suspense>
-                    </main>
-                    <BottomNav />
-                  </motion.div>
+                  <AppShell scrollContainerRef={scrollContainerRef} />
                 </Router>
               </MonthProvider>
             </MemberProvider>
