@@ -1,14 +1,34 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
-import { X, Loader2 } from 'lucide-react';
+import { X, Loader2, Lock } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useMember } from '../context/MemberContext';
 import { useAuth } from '../context/AuthContext';
 import { triggerHaptic } from '../utils/haptics';
+import { useSettledMonths, getMonthKeyFromDate, formatMonthLabelFromKey } from '../utils/settledMonths';
+
+const LAST_PAID_MEMBER_KEY = 'homesplit_last_paid_member';
+
+function readSavedPaidMember() {
+  try {
+    return localStorage.getItem(LAST_PAID_MEMBER_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function savePaidMember(name) {
+  if (!name) return;
+  try {
+    localStorage.setItem(LAST_PAID_MEMBER_KEY, name);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function generateIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -23,6 +43,8 @@ export default function AddExpense() {
   const { activeMember } = useMember();
   const { isUnlocked } = useAuth();
   const amountInputRef = useRef(null);
+  const itemNameInputRef = useRef(null);
+  const { isDateInSettledMonth } = useSettledMonths();
   
   const [formData, setFormData] = useState({
     item_name: '',
@@ -34,7 +56,17 @@ export default function AddExpense() {
   
   const [members, setMembers] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmSettledOpen, setConfirmSettledOpen] = useState(false);
   const idempotencyKeyRef = useRef(generateIdempotencyKey());
+
+  const { data: frequentItems = [] } = useQuery({
+    queryKey: ['frequent-items'],
+    queryFn: async () => {
+      const res = await axios.get('/api/expenses/frequent-items');
+      return Array.isArray(res.data?.items) ? res.data.items : [];
+    },
+    staleTime: 1000 * 60,
+  });
 
   useEffect(() => {
     if (amountInputRef.current) {
@@ -47,7 +79,13 @@ export default function AddExpense() {
         const list = res.data.map(m => (typeof m === 'string' ? m : m.name));
         setMembers(list);
         if (list.length > 0) {
-          const defaultName = (activeMember && list.includes(activeMember)) ? activeMember : list[0];
+          const savedMember = readSavedPaidMember();
+          const defaultName =
+            (savedMember && list.includes(savedMember))
+              ? savedMember
+              : (activeMember && list.includes(activeMember))
+                ? activeMember
+                : list[0];
           setFormData(prev => ({ ...prev, member_name: defaultName }));
         }
       } catch {
@@ -60,31 +98,38 @@ export default function AddExpense() {
   const handleChange = (e) => {
     const { name, value } = e.target;
     idempotencyKeyRef.current = generateIdempotencyKey();
+    if (name === 'member_name') {
+      savePaidMember(value);
+    }
     setFormData(prev => ({ ...prev, [name]: value }));
+  };
+
+  const handleSelectFrequentItem = (item) => {
+    triggerHaptic('light');
+    idempotencyKeyRef.current = generateIdempotencyKey();
+    setFormData(prev => ({ ...prev, item_name: item }));
+    if (itemNameInputRef.current) {
+      itemNameInputRef.current.focus();
+    }
   };
 
   const queryClient = useQueryClient();
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const submitExpense = async () => {
     if (isSubmitting) return;
-    const parsedAmount = Number(formData.amount);
-    if (!formData.item_name.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !formData.member_name) {
-      triggerHaptic('error');
-      toast.error('Please enter a valid item name, payer, and amount > 0');
-      return;
-    }
-    
     setIsSubmitting(true);
+    setConfirmSettledOpen(false);
     try {
       await axios.post('/api/expenses', {
         ...formData,
         idempotency_key: idempotencyKeyRef.current,
       });
+      savePaidMember(formData.member_name);
       idempotencyKeyRef.current = generateIdempotencyKey();
       toast.success('Expense Added');
       triggerHaptic('success');
       queryClient.invalidateQueries({ queryKey: ['expenses'] });
+      queryClient.invalidateQueries({ queryKey: ['frequent-items'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['settlement'] });
       queryClient.invalidateQueries({ queryKey: ['monthly-analytics'] });
@@ -107,6 +152,25 @@ export default function AddExpense() {
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    const parsedAmount = Number(formData.amount);
+    if (!formData.item_name.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !formData.member_name) {
+      triggerHaptic('error');
+      toast.error('Please enter a valid item name, payer, and amount > 0');
+      return;
+    }
+
+    if (isDateInSettledMonth(formData.purchase_date)) {
+      triggerHaptic('medium');
+      setConfirmSettledOpen(true);
+      return;
+    }
+
+    await submitExpense();
   };
 
   return (
@@ -160,9 +224,37 @@ export default function AddExpense() {
           </div>
 
           <div className="apple-card !p-6 !rounded-[2rem] space-y-6">
+            {frequentItems.length > 0 && (
+              <div>
+                <p className="block text-[11px] font-bold text-apple-textMuted uppercase tracking-widest mb-2.5">
+                  Frequent Items
+                </p>
+                <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
+                  {frequentItems.map((item) => {
+                    const isSelected = formData.item_name.trim().toLowerCase() === item.toLowerCase();
+                    return (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => handleSelectFrequentItem(item)}
+                        className={`shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue ${
+                          isSelected
+                            ? 'bg-apple-blue text-white shadow-sm'
+                            : 'bg-apple-bg text-apple-text border border-apple-border/60 hover:border-apple-blue/40'
+                        }`}
+                      >
+                        {item}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div>
               <label htmlFor="expense-item-name" className="block text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-3">What was it?</label>
               <input
+                ref={itemNameInputRef}
                 id="expense-item-name"
                 type="text"
                 name="item_name"
@@ -264,6 +356,51 @@ export default function AddExpense() {
           </button>
         </div>
       </div>
+
+      {confirmSettledOpen && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settled-add-confirm-title"
+        >
+          <div className="bg-apple-card rounded-[2rem] p-6 w-full max-w-sm shadow-apple-xl border border-apple-border/50 space-y-4">
+            <div className="flex items-center gap-3 text-apple-blue">
+              <div className="p-2.5 rounded-2xl bg-apple-blue/15">
+                <Lock size={20} strokeWidth={2.5} aria-hidden="true" />
+              </div>
+              <h3 id="settled-add-confirm-title" className="text-lg font-black text-apple-text">
+                Settled Month
+              </h3>
+            </div>
+            <p className="text-sm text-apple-textMuted leading-relaxed">
+              This month is marked Settled. Are you sure you want to modify expenses in{' '}
+              <strong className="text-apple-text">
+                {formatMonthLabelFromKey(getMonthKeyFromDate(formData.purchase_date)) || 'this month'}
+              </strong>
+              ?
+            </p>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmSettledOpen(false)}
+                disabled={isSubmitting}
+                className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={submitExpense}
+                disabled={isSubmitting}
+                className="flex-1 min-h-[44px] apple-btn-primary shadow-apple !py-3 !text-sm"
+              >
+                {isSubmitting ? 'Saving...' : 'Add Anyway'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

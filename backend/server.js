@@ -461,14 +461,95 @@ async function getMonthlyRent() {
   }
 }
 
+// Settled Months Helper Functions (stored in settings table under 'settled_months')
+function formatMonthKey(year, month) {
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+async function getSettledMonths() {
+  try {
+    const res = await db.query(
+      "SELECT setting_key, setting_value FROM settings WHERE setting_key = $1",
+      ['settled_months']
+    );
+    const row = res.rows && res.rows[0];
+    if (!row || row.setting_key !== 'settled_months' || !row.setting_value) {
+      return [];
+    }
+    const parsed = JSON.parse(row.setting_value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => typeof item === 'string' && /^\d{4}-\d{2}$/.test(item))
+      .sort()
+      .reverse();
+  } catch (err) {
+    console.error('Error fetching settled_months from DB:', err);
+    return [];
+  }
+}
+
 // Settings API
 app.get('/api/settings', requireHouseholdAuth, async (req, res) => {
   try {
-    const rent = await getMonthlyRent();
-    res.json({ monthly_rent: rent });
+    const [rent, settledMonths] = await Promise.all([
+      getMonthlyRent(),
+      getSettledMonths(),
+    ]);
+    res.json({ monthly_rent: rent, settled_months: settledMonths });
   } catch (error) {
     console.error('Failed to fetch settings:', error);
     res.status(500).json({ error: 'Failed to fetch settings' });
+  }
+});
+
+// Settled Months API (Protected)
+app.get('/api/settled-months', requireHouseholdAuth, async (req, res) => {
+  try {
+    const settledMonths = await getSettledMonths();
+    res.json({ settledMonths });
+  } catch (error) {
+    console.error('Failed to fetch settled months:', error);
+    res.status(500).json({ error: 'Failed to fetch settled months' });
+  }
+});
+
+app.put('/api/settled-months', requireHouseholdAuth, async (req, res) => {
+  const { month, year, settled } = req.body || {};
+  const parsedMonth = parseInt(month, 10);
+  const parsedYear = parseInt(year, 10);
+
+  if (
+    !Number.isInteger(parsedMonth) ||
+    parsedMonth < 1 ||
+    parsedMonth > 12 ||
+    !Number.isInteger(parsedYear) ||
+    parsedYear < 2000 ||
+    parsedYear > 2100 ||
+    typeof settled !== 'boolean'
+  ) {
+    return res.status(400).json({ error: 'Valid month (1-12), year (2000-2100), and boolean settled flag are required.' });
+  }
+
+  try {
+    const key = formatMonthKey(parsedYear, parsedMonth);
+    const current = await getSettledMonths();
+    const nextSet = new Set(current);
+    if (settled) {
+      nextSet.add(key);
+    } else {
+      nextSet.delete(key);
+    }
+    const updatedList = Array.from(nextSet).sort().reverse();
+
+    await db.query(
+      "INSERT INTO settings (setting_key, setting_value) VALUES ('settled_months', $1) ON CONFLICT(setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+      [JSON.stringify(updatedList)]
+    );
+
+    res.json({ success: true, settledMonths: updatedList });
+  } catch (error) {
+    console.error('Failed to update settled months:', error);
+    res.status(500).json({ error: 'Failed to update settled months' });
   }
 });
 
@@ -547,6 +628,49 @@ async function validateExpensePayload(body) {
     cleanNotes,
   };
 }
+
+// Frequent Items Helper & API (Protected)
+function deriveFrequentItems(expenses, limit = 5) {
+  if (!Array.isArray(expenses) || expenses.length === 0) return [];
+  const counts = new Map();
+  for (const exp of expenses) {
+    const raw = typeof exp?.item_name === 'string' ? exp.item_name.trim() : '';
+    if (!raw) continue;
+    const normalized = raw.toLowerCase();
+    const existing = counts.get(normalized);
+    if (existing) {
+      existing.count += 1;
+      existing.latestId = Math.max(existing.latestId, Number(exp.id) || 0);
+      // Keep the most recent clean casing
+      if ((Number(exp.id) || 0) >= existing.latestId) {
+        existing.label = raw;
+      }
+    } else {
+      counts.set(normalized, {
+        label: raw,
+        count: 1,
+        latestId: Number(exp.id) || 0,
+      });
+    }
+  }
+  return Array.from(counts.values())
+    .sort((a, b) => b.count - a.count || b.latestId - a.latestId)
+    .slice(0, limit)
+    .map((entry) => entry.label);
+}
+
+app.get('/api/expenses/frequent-items', requireHouseholdAuth, async (req, res) => {
+  try {
+    const result = await db.query(
+      'SELECT id, item_name FROM expenses ORDER BY id DESC LIMIT 500'
+    );
+    const items = deriveFrequentItems(result.rows || [], 5);
+    res.json({ items });
+  } catch (error) {
+    console.error('Failed to fetch frequent items:', error);
+    res.status(500).json({ error: 'Failed to fetch frequent items' });
+  }
+});
 
 // Expenses API
 app.get('/api/expenses', requireHouseholdAuth, async (req, res) => {

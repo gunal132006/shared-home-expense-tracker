@@ -2,7 +2,7 @@
 import axios from 'axios';
 import { useQuery } from '@tanstack/react-query';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
-import { ArrowUpRight, ChevronRight, Wallet } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Wallet, Lock } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import { motion } from 'framer-motion';
@@ -12,6 +12,7 @@ import AnimatedNumber from '../components/AnimatedNumber';
 import DashboardSkeleton from '../components/DashboardSkeleton';
 import MonthSelector from '../components/MonthSelector';
 import { triggerHaptic } from '../utils/haptics';
+import { useSettledMonths, formatMonthLabel } from '../utils/settledMonths';
 
 const COLORS = ['#007AFF', '#34C759', '#FF9500', '#FF3B30', '#AF52DE', '#5856D6', '#FF2D55'];
 
@@ -19,6 +20,8 @@ export default function Dashboard() {
   const { activeMember } = useMember();
   const { activeMonth, activeYear } = useMonth();
   const navigate = useNavigate();
+  const { isMonthSettled } = useSettledMonths();
+  const isCurrentSettled = isMonthSettled(activeYear, activeMonth);
 
   const cacheKey = `homesplit_dashboard_${activeMember}_${activeMonth}_${activeYear}`;
 
@@ -62,8 +65,17 @@ export default function Dashboard() {
   return (
     <div className="px-5 md:px-8 pt-3 pb-8 space-y-8">
       {/* Month Selector */}
-      <div className="flex justify-center">
+      <div className="flex flex-col items-center gap-2.5">
         <MonthSelector />
+        {isCurrentSettled && (
+          <div
+            role="status"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-apple-greenLight/60 border border-apple-green/30 text-apple-green text-xs font-bold"
+          >
+            <Lock size={12} strokeWidth={2.5} aria-hidden="true" />
+            <span>{formatMonthLabel(activeYear, activeMonth)} Settled</span>
+          </div>
+        )}
       </div>
 
       {/* Responsive Desktop/Tablet Grid */}

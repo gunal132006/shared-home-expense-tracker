@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import axios from 'axios';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, CheckCircle2, Download } from 'lucide-react';
-import { format } from 'date-fns';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, CheckCircle2, Download, Lock, Unlock } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useMember } from '../context/MemberContext';
 import { useMonth } from '../context/MonthContext';
@@ -10,11 +9,17 @@ import AnimatedNumber from '../components/AnimatedNumber';
 import MonthSelector from '../components/MonthSelector';
 import { triggerHaptic } from '../utils/haptics';
 import { exportMonthlyPdf } from '../utils/pdfExport';
+import { useSettledMonths, formatMonthLabel } from '../utils/settledMonths';
 
 export default function Settlement() {
   const { activeMember } = useMember();
   const { activeMonth, activeYear } = useMonth();
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isTogglingSettled, setIsTogglingSettled] = useState(false);
+  const queryClient = useQueryClient();
+  const { isMonthSettled } = useSettledMonths();
+  const isCurrentSettled = isMonthSettled(activeYear, activeMonth);
+  const activeMonthLabel = formatMonthLabel(activeYear, activeMonth);
 
   const { data: report, isLoading: loading, isError, refetch } = useQuery({
     queryKey: ['settlement', activeMonth, activeYear],
@@ -95,12 +100,42 @@ export default function Settlement() {
     }
   };
 
+  const handleToggleSettled = async () => {
+    if (isTogglingSettled) return;
+    setIsTogglingSettled(true);
+    triggerHaptic('medium');
+    try {
+      await axios.put('/api/settled-months', {
+        month: activeMonth,
+        year: activeYear,
+        settled: !isCurrentSettled,
+      });
+      queryClient.invalidateQueries({ queryKey: ['settled-months'] });
+      queryClient.invalidateQueries({ queryKey: ['settings'] });
+      try {
+        if ('BroadcastChannel' in window) {
+          const bc = new BroadcastChannel('homesplit_sync');
+          bc.postMessage({ type: 'EXPENSE_MUTATED' });
+          bc.close();
+        }
+      } catch {
+        // Ignore BroadcastChannel errors
+      }
+      toast.success(!isCurrentSettled ? `${activeMonthLabel} marked Settled` : `${activeMonthLabel} unlocked`);
+    } catch {
+      triggerHaptic('error');
+      toast.error('Failed to update month status');
+    } finally {
+      setIsTogglingSettled(false);
+    }
+  };
+
   return (
     <div className="px-5 md:px-8 pt-4 pb-16">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <p className="text-sm font-semibold text-apple-textMuted uppercase tracking-widest">
-            {format(new Date(activeYear, activeMonth - 1), 'MMMM yyyy')}
+            {activeMonthLabel}
           </p>
           <h1 className="text-3xl font-black text-apple-text tracking-tight mt-1">Settlement</h1>
         </div>
@@ -116,8 +151,48 @@ export default function Settlement() {
             <Download size={16} strokeWidth={2.5} aria-hidden="true" />
             <span>{isExportingPdf ? 'Exporting...' : 'PDF'}</span>
           </button>
+          <button
+            type="button"
+            onClick={handleToggleSettled}
+            disabled={isTogglingSettled}
+            aria-label={isCurrentSettled ? `Unlock ${activeMonthLabel}` : `Mark ${activeMonthLabel} as Settled`}
+            className={`min-h-[44px] px-4 rounded-full border shadow-sm font-bold text-xs flex items-center gap-1.5 active:scale-95 transition-all disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue ${
+              isCurrentSettled
+                ? 'bg-apple-greenLight/60 border-apple-green/30 text-apple-green'
+                : 'bg-apple-card border-apple-border/60 text-apple-text'
+            }`}
+          >
+            {isCurrentSettled ? (
+              <>
+                <Unlock size={15} strokeWidth={2.5} aria-hidden="true" />
+                <span>{isTogglingSettled ? 'Updating...' : 'Unlock Month'}</span>
+              </>
+            ) : (
+              <>
+                <Lock size={15} strokeWidth={2.5} aria-hidden="true" />
+                <span>{isTogglingSettled ? 'Updating...' : 'Mark as Settled'}</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
+
+      {isCurrentSettled && (
+        <div
+          role="status"
+          className="mb-6 rounded-2xl bg-apple-greenLight/50 border border-apple-green/25 px-4 py-3 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Lock size={16} className="text-apple-green shrink-0" aria-hidden="true" />
+            <span className="text-sm font-bold text-apple-text truncate">
+              {activeMonthLabel} Settled
+            </span>
+          </div>
+          <span className="text-xs font-semibold text-apple-textMuted shrink-0">
+            Month locked
+          </span>
+        </div>
+      )}
 
       {/* Separated Monthly Rent & Shared Expenses Summaries */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">

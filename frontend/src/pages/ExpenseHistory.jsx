@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
-import { Search, Filter, Trash2, AlertTriangle, Edit3, Download, X, History } from 'lucide-react';
+import { Search, Filter, Trash2, AlertTriangle, Edit3, Download, X, History, Lock } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -12,6 +12,7 @@ import { useTheme } from '../context/ThemeContext';
 import MonthSelector from '../components/MonthSelector';
 import { triggerHaptic } from '../utils/haptics';
 import { exportMonthlyPdf } from '../utils/pdfExport';
+import { useSettledMonths, formatMonthLabel, getMonthKeyFromDate, formatMonthLabelFromKey } from '../utils/settledMonths';
 
 export default function ExpenseHistory() {
   const { activeMember } = useMember();
@@ -35,11 +36,14 @@ export default function ExpenseHistory() {
     notes: '',
   });
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [confirmSettledEditOpen, setConfirmSettledEditOpen] = useState(false);
 
   // PDF export state
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const queryClient = useQueryClient();
+  const { isMonthSettled, isDateInSettledMonth } = useSettledMonths();
+  const isCurrentSettled = isMonthSettled(activeYear, activeMonth);
 
   const { data: expenses = [], isLoading: loading } = useQuery({
     queryKey: ['expenses', activeMonth, activeYear],
@@ -109,6 +113,35 @@ export default function ExpenseHistory() {
     });
   };
 
+  const performSaveEdit = async () => {
+    if (!editingExpense || isSavingEdit) return;
+    const cleanName = editForm.item_name.trim();
+    const parsedAmount = Number(editForm.amount);
+
+    setIsSavingEdit(true);
+    setConfirmSettledEditOpen(false);
+    try {
+      await axios.put(`/api/expenses/${editingExpense.id}`, {
+        item_name: cleanName,
+        amount: parsedAmount,
+        member_name: editForm.member_name,
+        purchase_date: editForm.purchase_date,
+        notes: editForm.notes.trim(),
+      });
+      triggerHaptic('success');
+      toast.success('Expense updated');
+      queryClient.invalidateQueries({ queryKey: ['expense-history', editingExpense.id] });
+      queryClient.invalidateQueries({ queryKey: ['frequent-items'] });
+      invalidateFinancialCaches();
+      setEditingExpense(null);
+    } catch (error) {
+      triggerHaptic('error');
+      toast.error(error?.response?.data?.error || 'Failed to update expense');
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
   const handleSaveEdit = async (e) => {
     e.preventDefault();
     if (!editingExpense || isSavingEdit) return;
@@ -131,26 +164,16 @@ export default function ExpenseHistory() {
       return;
     }
 
-    setIsSavingEdit(true);
-    try {
-      await axios.put(`/api/expenses/${editingExpense.id}`, {
-        item_name: cleanName,
-        amount: parsedAmount,
-        member_name: editForm.member_name,
-        purchase_date: editForm.purchase_date,
-        notes: editForm.notes.trim(),
-      });
-      triggerHaptic('success');
-      toast.success('Expense updated');
-      queryClient.invalidateQueries({ queryKey: ['expense-history', editingExpense.id] });
-      invalidateFinancialCaches();
-      setEditingExpense(null);
-    } catch (error) {
-      triggerHaptic('error');
-      toast.error(error?.response?.data?.error || 'Failed to update expense');
-    } finally {
-      setIsSavingEdit(false);
+    if (
+      isDateInSettledMonth(editingExpense.purchase_date) ||
+      isDateInSettledMonth(editForm.purchase_date)
+    ) {
+      triggerHaptic('medium');
+      setConfirmSettledEditOpen(true);
+      return;
     }
+
+    await performSaveEdit();
   };
 
   const confirmDelete = async () => {
@@ -215,7 +238,18 @@ export default function ExpenseHistory() {
   return (
     <div className="px-5 md:px-8 pt-4 pb-16">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-        <h1 className="text-3xl font-black text-apple-text tracking-tight">History</h1>
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1 className="text-3xl font-black text-apple-text tracking-tight">History</h1>
+          {isCurrentSettled && (
+            <span
+              role="status"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-apple-greenLight/60 border border-apple-green/30 text-apple-green text-xs font-bold"
+            >
+              <Lock size={12} strokeWidth={2.5} aria-hidden="true" />
+              <span>{formatMonthLabel(activeYear, activeMonth)} Settled</span>
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2.5 flex-wrap">
           <MonthSelector />
           <button
@@ -549,6 +583,15 @@ export default function ExpenseHistory() {
               <p className="text-sm text-apple-textMuted leading-relaxed mb-6">
                 Delete <strong className="text-apple-text">{deletingExpense.item_name}</strong> (₹{parseFloat(deletingExpense.amount).toLocaleString('en-IN', { maximumFractionDigits: 0 })})? This cannot be undone.
               </p>
+              {isDateInSettledMonth(deletingExpense.purchase_date) && (
+                <div className="mb-5 rounded-2xl bg-apple-blue/10 border border-apple-blue/25 px-3.5 py-2.5 text-xs font-semibold text-apple-text flex items-center gap-2">
+                  <Lock size={14} className="text-apple-blue shrink-0" aria-hidden="true" />
+                  <span>
+                    This month is marked Settled. Are you sure you want to modify expenses in{' '}
+                    {formatMonthLabelFromKey(getMonthKeyFromDate(deletingExpense.purchase_date)) || 'this month'}?
+                  </span>
+                </div>
+              )}
               <div className="flex gap-3">
                 <button
                   type="button"
@@ -571,6 +614,58 @@ export default function ExpenseHistory() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Settled Month Confirmation Modal for Edit */}
+      {confirmSettledEditOpen && editingExpense && (
+        <div
+          className="fixed inset-0 z-[170] flex items-center justify-center p-5 bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settled-edit-confirm-title"
+        >
+          <div className="bg-apple-card rounded-[2rem] p-6 w-full max-w-sm shadow-apple-xl border border-apple-border/50 space-y-4">
+            <div className="flex items-center gap-3 text-apple-blue">
+              <div className="p-2.5 rounded-2xl bg-apple-blue/15">
+                <Lock size={20} strokeWidth={2.5} aria-hidden="true" />
+              </div>
+              <h3 id="settled-edit-confirm-title" className="text-lg font-black text-apple-text">
+                Settled Month
+              </h3>
+            </div>
+            <p className="text-sm text-apple-textMuted leading-relaxed">
+              This month is marked Settled. Are you sure you want to modify expenses in{' '}
+              <strong className="text-apple-text">
+                {formatMonthLabelFromKey(
+                  getMonthKeyFromDate(
+                    isDateInSettledMonth(editForm.purchase_date)
+                      ? editForm.purchase_date
+                      : editingExpense.purchase_date
+                  )
+                ) || 'this month'}
+              </strong>
+              ?
+            </p>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmSettledEditOpen(false)}
+                disabled={isSavingEdit}
+                className="flex-1 min-h-[44px] py-3 rounded-full font-bold text-sm bg-apple-bg text-apple-text active:scale-95 transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={performSaveEdit}
+                disabled={isSavingEdit}
+                className="flex-1 min-h-[44px] apple-btn-primary shadow-apple !py-3 !text-sm"
+              >
+                {isSavingEdit ? 'Saving...' : 'Save Anyway'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
