@@ -4,11 +4,18 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
-import { X } from 'lucide-react';
+import { X, Loader2 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useMember } from '../context/MemberContext';
 import { useAuth } from '../context/AuthContext';
 import { triggerHaptic } from '../utils/haptics';
+
+function generateIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `exp-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+}
 
 export default function AddExpense() {
   const navigate = useNavigate();
@@ -27,6 +34,7 @@ export default function AddExpense() {
   
   const [members, setMembers] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const idempotencyKeyRef = useRef(generateIdempotencyKey());
 
   useEffect(() => {
     if (amountInputRef.current) {
@@ -51,6 +59,7 @@ export default function AddExpense() {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    idempotencyKeyRef.current = generateIdempotencyKey();
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
@@ -58,6 +67,7 @@ export default function AddExpense() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const parsedAmount = Number(formData.amount);
     if (!formData.item_name.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !formData.member_name) {
       triggerHaptic('error');
@@ -67,7 +77,11 @@ export default function AddExpense() {
     
     setIsSubmitting(true);
     try {
-      await axios.post('/api/expenses', formData);
+      await axios.post('/api/expenses', {
+        ...formData,
+        idempotency_key: idempotencyKeyRef.current,
+      });
+      idempotencyKeyRef.current = generateIdempotencyKey();
       toast.success('Expense Added');
       triggerHaptic('success');
       queryClient.invalidateQueries({ queryKey: ['expenses'] });
@@ -237,9 +251,16 @@ export default function AddExpense() {
             form="add-expense-form"
             type="submit"
             disabled={isSubmitting}
-            className="apple-btn-primary shadow-apple-xl w-full min-h-[52px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
+            className="apple-btn-primary shadow-apple-xl w-full min-h-[52px] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
           >
-            {isSubmitting ? 'Saving...' : 'Save Expense'}
+            {isSubmitting ? (
+              <>
+                <Loader2 size={20} className="animate-spin" aria-hidden="true" />
+                <span>Saving...</span>
+              </>
+            ) : (
+              'Save Expense'
+            )}
           </button>
         </div>
       </div>

@@ -96,7 +96,7 @@ export default function Settlement() {
   };
 
   return (
-    <div className="px-5 pt-4 pb-12">
+    <div className="px-5 md:px-8 pt-4 pb-16">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
         <div>
           <p className="text-sm font-semibold text-apple-textMuted uppercase tracking-widest">

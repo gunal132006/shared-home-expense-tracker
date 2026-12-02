@@ -607,17 +607,46 @@ app.get('/api/expenses', requireHouseholdAuth, async (req, res) => {
 });
 
 app.post('/api/expenses', requireHouseholdAuth, async (req, res) => {
+  let cleanIdempotencyKey = null;
+  if (req.body && req.body.idempotency_key !== undefined && req.body.idempotency_key !== null) {
+    if (typeof req.body.idempotency_key !== 'string') {
+      return res.status(400).json({ error: 'Invalid idempotency_key.' });
+    }
+    const trimmedKey = req.body.idempotency_key.trim();
+    if (trimmedKey.length > 128) {
+      return res.status(400).json({ error: 'idempotency_key must be 128 characters or fewer.' });
+    }
+    if (trimmedKey.length > 0) {
+      cleanIdempotencyKey = trimmedKey;
+    }
+  }
+
   try {
     const validated = await validateExpensePayload(req.body);
     if (validated.error) {
       return res.status(400).json({ error: validated.error });
     }
 
+    if (cleanIdempotencyKey) {
+      const existing = await db.query(
+        'SELECT id, item_name, amount, member_name, member_id, purchase_date, notes, month, year FROM expenses WHERE idempotency_key = $1 LIMIT 1',
+        [cleanIdempotencyKey]
+      );
+      if (existing.rows && existing.rows.length > 0) {
+        return res.status(200).json({
+          success: true,
+          id: existing.rows[0].id,
+          duplicate: true,
+          expense: existing.rows[0],
+        });
+      }
+    }
+
     const { cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, month, year, cleanNotes } = validated;
 
     const result = await db.query(
-      "INSERT INTO expenses (item_name, amount, member_name, member_id, purchase_date, notes, month, year) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
-      [cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, cleanNotes, month, year]
+      "INSERT INTO expenses (item_name, amount, member_name, member_id, purchase_date, notes, month, year, idempotency_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+      [cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, cleanNotes, month, year, cleanIdempotencyKey]
     );
 
     // Send push notifications asynchronously
@@ -656,10 +685,35 @@ app.post('/api/expenses', requireHouseholdAuth, async (req, res) => {
 
     res.status(201).json({ success: true, id: result.rows[0].id });
   } catch (error) {
+    if (error && error.code === '23505' && cleanIdempotencyKey) {
+      try {
+        const existing = await db.query(
+          'SELECT id, item_name, amount, member_name, member_id, purchase_date, notes, month, year FROM expenses WHERE idempotency_key = $1 LIMIT 1',
+          [cleanIdempotencyKey]
+        );
+        if (existing.rows && existing.rows.length > 0) {
+          return res.status(200).json({
+            success: true,
+            id: existing.rows[0].id,
+            duplicate: true,
+            expense: existing.rows[0],
+          });
+        }
+      } catch (lookupErr) {
+        console.error('Failed idempotency lookup:', lookupErr);
+      }
+    }
     console.error('Failed to add expense:', error);
     res.status(500).json({ error: 'Failed to add expense' });
   }
 });
+
+function normalizeDateKey(val) {
+  if (!val) return '';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toISOString().slice(0, 10);
+}
 
 app.put('/api/expenses/:id', requireHouseholdAuth, async (req, res) => {
   const expenseId = parseInt(req.params.id, 10);
@@ -673,6 +727,12 @@ app.put('/api/expenses/:id', requireHouseholdAuth, async (req, res) => {
       return res.status(400).json({ error: validated.error });
     }
 
+    const existingRes = await db.query("SELECT * FROM expenses WHERE id = $1", [expenseId]);
+    if (!existingRes.rows || existingRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Expense not found.' });
+    }
+    const before = existingRes.rows[0];
+
     const { cleanItemName, parsedAmount, cleanMemberName, memberId, purchase_date, month, year, cleanNotes } = validated;
 
     const result = await db.query(
@@ -684,10 +744,77 @@ app.put('/api/expenses/:id', requireHouseholdAuth, async (req, res) => {
       return res.status(404).json({ error: 'Expense not found.' });
     }
 
-    res.json({ success: true, expense: result.rows[0] });
+    const after = result.rows[0];
+    const hasChanged =
+      String(before.item_name || '') !== String(after.item_name || '') ||
+      Math.abs(Number(before.amount) - Number(after.amount)) > 0.001 ||
+      String(before.member_name || '') !== String(after.member_name || '') ||
+      String(before.member_id ?? '') !== String(after.member_id ?? '') ||
+      normalizeDateKey(before.purchase_date) !== normalizeDateKey(after.purchase_date) ||
+      String(before.notes || '') !== String(after.notes || '');
+
+    if (hasChanged) {
+      try {
+        await db.query(
+          `INSERT INTO expense_edit_history (
+            expense_id, before_item_name, after_item_name,
+            before_amount, after_amount,
+            before_member_id, after_member_id,
+            before_member_name, after_member_name,
+            before_purchase_date, after_purchase_date,
+            before_notes, after_notes
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          [
+            expenseId,
+            before.item_name,
+            after.item_name,
+            Number(before.amount),
+            Number(after.amount),
+            before.member_id ?? null,
+            after.member_id ?? null,
+            before.member_name,
+            after.member_name,
+            before.purchase_date,
+            after.purchase_date,
+            before.notes || '',
+            after.notes || '',
+          ]
+        );
+      } catch (historyErr) {
+        console.warn('[EDIT HISTORY] Failed to log edit history:', historyErr.message);
+      }
+    }
+
+    res.json({ success: true, expense: after });
   } catch (error) {
     console.error('Failed to update expense:', error);
     res.status(500).json({ error: 'Failed to update expense' });
+  }
+});
+
+app.get('/api/expenses/:id/history', requireHouseholdAuth, async (req, res) => {
+  const expenseId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(expenseId) || expenseId <= 0) {
+    return res.status(400).json({ error: 'Invalid expense ID.' });
+  }
+
+  try {
+    const result = await db.query(
+      `SELECT id, expense_id, before_item_name, after_item_name,
+              before_amount, after_amount,
+              before_member_id, after_member_id,
+              before_member_name, after_member_name,
+              before_purchase_date, after_purchase_date,
+              before_notes, after_notes, edited_at
+       FROM expense_edit_history
+       WHERE expense_id = $1
+       ORDER BY edited_at DESC, id DESC`,
+      [expenseId]
+    );
+    res.json(result.rows || []);
+  } catch (error) {
+    console.error('Failed to fetch expense edit history:', error);
+    res.status(500).json({ error: 'Failed to fetch expense edit history' });
   }
 });
 

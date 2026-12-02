@@ -1,5 +1,5 @@
 import { useEffect, useRef, Suspense, lazy } from 'react';
-import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
 import { Home, Plus, List, ArrowLeftRight, Settings } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
@@ -11,6 +11,8 @@ import { AuthProvider } from './context/AuthContext';
 import PinModal from './components/PinModal';
 import SwUpdatePrompt from './components/SwUpdatePrompt';
 import OfflineBanner from './components/OfflineBanner';
+import ServerWakeBanner from './components/ServerWakeBanner';
+import ErrorBoundary from './components/ErrorBoundary';
 import { checkAndRecoverSubscription } from './utils/push';
 import { triggerHaptic } from './utils/haptics';
 import DashboardSkeleton from './components/DashboardSkeleton';
@@ -52,7 +54,12 @@ const queryClient = new QueryClient({
       gcTime: 1000 * 60 * 30, // 30 minutes garbage collection retention for instant transitions
       refetchOnWindowFocus: 'always', // Revalidate whenever app becomes active/focused
       refetchOnReconnect: 'always', // Revalidate as soon as network returns
-      retry: 1
+      retry: (failureCount, error) => {
+        const status = error?.response?.status;
+        if (status && status >= 400 && status < 500) return false;
+        return failureCount < 2;
+      },
+      retryDelay: (attemptIndex) => Math.min(3000 * (attemptIndex + 1), 8000),
     },
   },
 });
@@ -187,7 +194,7 @@ function BottomNav() {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 left-0 right-0 z-50 px-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] pt-2 pointer-events-none"
+      className="fixed bottom-0 left-0 right-0 z-50 px-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] pt-6 bg-gradient-to-t from-apple-bg via-apple-bg/90 to-transparent pointer-events-none"
     >
       <div className="max-w-md mx-auto pointer-events-auto">
         <div className="glass-nav rounded-full shadow-apple-xl px-2 py-2 flex justify-between items-center relative">
@@ -255,21 +262,24 @@ function ScrollToTop({ scrollContainerRef }) {
 
 function AnimatedRoutes() {
   const location = useLocation();
-  
+  const navigate = useNavigate();
+
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      <Routes location={location} key={location.pathname}>
-        <Route path="/" element={<PageWrapper><Dashboard /></PageWrapper>} />
-        <Route path="/add" element={<PageWrapper isModal><AddExpense /></PageWrapper>} />
-        <Route path="/history" element={<PageWrapper><ExpenseHistory /></PageWrapper>} />
-        <Route path="/settlement" element={<PageWrapper><Settlement /></PageWrapper>} />
-        <Route path="/analytics" element={<PageWrapper><MonthlyAnalytics /></PageWrapper>} />
-        <Route path="/insights" element={<PageWrapper><MonthlyAnalytics /></PageWrapper>} />
-        <Route path="/settings" element={<PageWrapper><SettingsPage /></PageWrapper>} />
-        <Route path="/settings/members" element={<PageWrapper><ManageMembers /></PageWrapper>} />
-        <Route path="*" element={<PageWrapper><NotFound /></PageWrapper>} />
-      </Routes>
-    </AnimatePresence>
+    <ErrorBoundary resetKey={location.pathname} onGoHome={() => navigate('/')}>
+      <AnimatePresence mode="wait" initial={false}>
+        <Routes location={location} key={location.pathname}>
+          <Route path="/" element={<PageWrapper><Dashboard /></PageWrapper>} />
+          <Route path="/add" element={<PageWrapper isModal><AddExpense /></PageWrapper>} />
+          <Route path="/history" element={<PageWrapper><ExpenseHistory /></PageWrapper>} />
+          <Route path="/settlement" element={<PageWrapper><Settlement /></PageWrapper>} />
+          <Route path="/analytics" element={<PageWrapper><MonthlyAnalytics /></PageWrapper>} />
+          <Route path="/insights" element={<PageWrapper><MonthlyAnalytics /></PageWrapper>} />
+          <Route path="/settings" element={<PageWrapper><SettingsPage /></PageWrapper>} />
+          <Route path="/settings/members" element={<PageWrapper><ManageMembers /></PageWrapper>} />
+          <Route path="*" element={<PageWrapper><NotFound /></PageWrapper>} />
+        </Routes>
+      </AnimatePresence>
+    </ErrorBoundary>
   );
 }
 
@@ -291,42 +301,45 @@ function App() {
   const scrollContainerRef = useRef(null);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <AuthProvider>
-          <MemberProvider>
-            <PushRecovery />
-            <CrossDeviceSync />
-            <MonthProvider>
-              <Router>
-                <ScrollToTop scrollContainerRef={scrollContainerRef} />
-                <motion.div 
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: 0.35 }}
-                  className="min-h-[100dvh] w-full max-w-md md:max-w-3xl lg:max-w-5xl mx-auto bg-apple-bg relative selection:bg-apple-blue/20 flex flex-col md:shadow-2xl overflow-x-hidden transition-colors duration-300"
-                >
-                  <Toaster position="top-center" toastOptions={{ 
-                    className: '!bg-[#1D1D1F] dark:!bg-white dark:!text-[#1D1D1F] !text-white !rounded-full !px-6 !py-3 font-semibold text-sm backdrop-blur-md border border-white/10 dark:border-black/10 shadow-apple-lg',
-                    duration: 3000
-                  }} />
-                  <PinModal />
-                  <SwUpdatePrompt />
-                  <OfflineBanner />
-                  <TopMemberSelector />
-                  <main ref={scrollContainerRef} className="flex-1 overflow-y-auto pb-36">
-                    <Suspense fallback={<DashboardSkeleton />}>
-                      <AnimatedRoutes />
-                    </Suspense>
-                  </main>
-                  <BottomNav />
-                </motion.div>
-              </Router>
-            </MonthProvider>
-          </MemberProvider>
-        </AuthProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <AuthProvider>
+            <MemberProvider>
+              <PushRecovery />
+              <CrossDeviceSync />
+              <MonthProvider>
+                <Router>
+                  <ScrollToTop scrollContainerRef={scrollContainerRef} />
+                  <motion.div 
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: 0.35 }}
+                    className="min-h-[100dvh] w-full max-w-md md:max-w-3xl lg:max-w-5xl mx-auto bg-apple-bg relative selection:bg-apple-blue/20 flex flex-col md:shadow-2xl overflow-x-hidden transition-colors duration-300"
+                  >
+                    <Toaster position="top-center" toastOptions={{ 
+                      className: '!bg-[#1D1D1F] dark:!bg-white dark:!text-[#1D1D1F] !text-white !rounded-full !px-6 !py-3 font-semibold text-sm backdrop-blur-md border border-white/10 dark:border-black/10 shadow-apple-lg',
+                      duration: 3000
+                    }} />
+                    <PinModal />
+                    <SwUpdatePrompt />
+                    <OfflineBanner />
+                    <ServerWakeBanner />
+                    <TopMemberSelector />
+                    <main ref={scrollContainerRef} className="flex-1 overflow-y-auto pb-36">
+                      <Suspense fallback={<DashboardSkeleton />}>
+                        <AnimatedRoutes />
+                      </Suspense>
+                    </main>
+                    <BottomNav />
+                  </motion.div>
+                </Router>
+              </MonthProvider>
+            </MemberProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }
 

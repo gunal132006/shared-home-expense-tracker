@@ -53,7 +53,7 @@ export default function MonthlyAnalytics() {
   const { expenses, totalAmount } = data;
 
   return (
-    <div className="px-5 pt-4 pb-12">
+    <div className="px-5 md:px-8 pt-4 pb-16">
       <AnalyticsHeader activeMonth={activeMonth} activeYear={activeYear} />
       <MonthlySummary expenses={expenses} totalAmount={totalAmount} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

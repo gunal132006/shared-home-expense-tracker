@@ -89,6 +89,30 @@ const initDB = async () => {
     // Safely add member_id column to expenses table
     await pool.query(`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS member_id INTEGER;`);
 
+    // Safely add idempotency_key column to expenses table for duplicate save prevention
+    await pool.query(`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128);`);
+
+    // Create expense_edit_history table for audit trail on expense edits
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS expense_edit_history (
+        id SERIAL PRIMARY KEY,
+        expense_id INTEGER NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+        before_item_name VARCHAR(255) NOT NULL,
+        after_item_name VARCHAR(255) NOT NULL,
+        before_amount DECIMAL(10, 2) NOT NULL,
+        after_amount DECIMAL(10, 2) NOT NULL,
+        before_member_id INTEGER,
+        after_member_id INTEGER,
+        before_member_name VARCHAR(100) NOT NULL,
+        after_member_name VARCHAR(100) NOT NULL,
+        before_purchase_date TIMESTAMP NOT NULL,
+        after_purchase_date TIMESTAMP NOT NULL,
+        before_notes TEXT,
+        after_notes TEXT,
+        edited_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
     // Backfill month and year for existing records based on their purchase_date
     await pool.query(`
       UPDATE expenses 
@@ -126,11 +150,15 @@ const initDB = async () => {
     // New performance optimizations indexes
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_member_month_year ON expenses(member_name, month, year);`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_push_member_name ON push_subscriptions(member_name);`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_expenses_idempotency_key ON expenses(idempotency_key) WHERE idempotency_key IS NOT NULL;`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_expense_edit_history_expense_id ON expense_edit_history(expense_id);`);
 
-    // Supabase RLS Security Lockdown for members table
+    // Supabase RLS Security Lockdown for members and expense_edit_history tables
     try {
       await pool.query(`ALTER TABLE IF EXISTS members ENABLE ROW LEVEL SECURITY;`);
       await pool.query(`REVOKE ALL ON TABLE members FROM anon, authenticated;`);
+      await pool.query(`ALTER TABLE IF EXISTS expense_edit_history ENABLE ROW LEVEL SECURITY;`);
+      await pool.query(`REVOKE ALL ON TABLE expense_edit_history FROM anon, authenticated;`);
     } catch (_rlsErr) {
       // Non-fatal if RLS or roles don't exist in local/mock environments
     }

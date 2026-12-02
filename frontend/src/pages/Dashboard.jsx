@@ -60,7 +60,7 @@ export default function Dashboard() {
   const maxAmount = stats ? Math.max(...stats.memberSpending.map(m => parseFloat(m.amount))) : 0;
 
   return (
-    <div className="px-5 pt-3 space-y-8">
+    <div className="px-5 md:px-8 pt-3 pb-8 space-y-8">
       {/* Month Selector */}
       <div className="flex justify-center">
         <MonthSelector />
@@ -83,11 +83,11 @@ export default function Dashboard() {
                 </div>
               </div>
               
-              <div className="flex items-baseline gap-1">
+              <div className="flex items-baseline tabular-nums">
                 <span className="text-3xl font-bold text-white/85">
                   {owes ? '-' : isOwed ? '+' : ''}₹
                 </span>
-                <h2 className="text-5xl font-black tracking-tighter">
+                <h2 className="text-5xl font-black tracking-tighter tabular-nums">
                   <AnimatedNumber value={Math.abs(displayBalance)} />
                 </h2>
               </div>

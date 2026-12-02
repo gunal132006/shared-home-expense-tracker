@@ -169,7 +169,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="px-5 pt-8 md:pt-10 pb-12 max-w-2xl mx-auto">
+    <div className="px-5 md:px-8 pt-8 md:pt-10 pb-20 max-w-2xl mx-auto">
       <h1 className="text-3xl font-black text-apple-text tracking-tight mb-8">Settings</h1>
 
       <div className="space-y-8">

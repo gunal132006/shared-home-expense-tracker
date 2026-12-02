@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
-import { Search, Filter, Trash2, AlertTriangle, Edit3, Download, X } from 'lucide-react';
+import { Search, Filter, Trash2, AlertTriangle, Edit3, Download, X, History } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -56,6 +56,15 @@ export default function ExpenseHistory() {
       const res = await axios.get('/api/members');
       return res.data;
     }
+  });
+
+  const { data: editHistory = [], isLoading: loadingHistory } = useQuery({
+    queryKey: ['expense-history', editingExpense?.id],
+    queryFn: async () => {
+      const res = await axios.get(`/api/expenses/${editingExpense.id}/history`);
+      return res.data;
+    },
+    enabled: Boolean(editingExpense?.id),
   });
 
   useEffect(() => {
@@ -133,6 +142,7 @@ export default function ExpenseHistory() {
       });
       triggerHaptic('success');
       toast.success('Expense updated');
+      queryClient.invalidateQueries({ queryKey: ['expense-history', editingExpense.id] });
       invalidateFinancialCaches();
       setEditingExpense(null);
     } catch (error) {
@@ -203,7 +213,7 @@ export default function ExpenseHistory() {
   ).sort();
 
   return (
-    <div className="px-5 pt-4 pb-12">
+    <div className="px-5 md:px-8 pt-4 pb-16">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <h1 className="text-3xl font-black text-apple-text tracking-tight">History</h1>
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -452,6 +462,64 @@ export default function ExpenseHistory() {
                   </button>
                 </div>
               </form>
+
+              {(loadingHistory || editHistory.length > 0) && (
+                <div className="mt-6 pt-5 border-t border-apple-border/60">
+                  <div className="flex items-center gap-2 mb-3">
+                    <History size={15} className="text-apple-textMuted" aria-hidden="true" />
+                    <h4 className="text-xs font-bold text-apple-textMuted uppercase tracking-wider">
+                      Edit History
+                    </h4>
+                  </div>
+
+                  {loadingHistory ? (
+                    <p className="text-xs text-apple-textMuted">Loading edit history...</p>
+                  ) : (
+                    <div className="space-y-2.5 max-h-44 overflow-y-auto pr-1">
+                      {editHistory.map((entry) => {
+                        const changes = [];
+                        if (Number(entry.before_amount) !== Number(entry.after_amount)) {
+                          changes.push(
+                            `Amount: ₹${Number(entry.before_amount).toLocaleString('en-IN')} → ₹${Number(entry.after_amount).toLocaleString('en-IN')}`
+                          );
+                        }
+                        if (entry.before_item_name !== entry.after_item_name) {
+                          changes.push(`Item: ${entry.before_item_name} → ${entry.after_item_name}`);
+                        }
+                        if (entry.before_member_name !== entry.after_member_name) {
+                          changes.push(`Paid by: ${entry.before_member_name} → ${entry.after_member_name}`);
+                        }
+                        const beforeDate = entry.before_purchase_date ? format(new Date(entry.before_purchase_date), 'MMM d, yyyy') : '';
+                        const afterDate = entry.after_purchase_date ? format(new Date(entry.after_purchase_date), 'MMM d, yyyy') : '';
+                        if (beforeDate !== afterDate) {
+                          changes.push(`Date: ${beforeDate} → ${afterDate}`);
+                        }
+                        if ((entry.before_notes || '') !== (entry.after_notes || '')) {
+                          changes.push(`Notes updated`);
+                        }
+
+                        return (
+                          <div
+                            key={entry.id}
+                            className="rounded-2xl bg-apple-bg/70 border border-apple-border/40 px-3.5 py-2.5 text-xs"
+                          >
+                            <p className="font-semibold text-apple-textMuted mb-1">
+                              {entry.edited_at ? format(new Date(entry.edited_at), 'MMM d, yyyy • h:mm a') : 'Edited'}
+                            </p>
+                            <ul className="space-y-0.5 text-apple-text font-medium">
+                              {changes.length > 0 ? (
+                                changes.map((c, idx) => <li key={idx}>{c}</li>)
+                              ) : (
+                                <li>Expense updated</li>
+                              )}
+                            </ul>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </motion.div>
           </div>
         )}
