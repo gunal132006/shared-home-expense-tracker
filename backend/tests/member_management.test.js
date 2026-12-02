@@ -421,47 +421,54 @@ describe('HomeSplit Member Management Automated Test Suite', () => {
   });
 
   it('Scenario 9: Verify current settlement uses the correct active roster and excludes archived members from rent', async () => {
+    const now = new Date();
+    const currentMonth = now.getMonth() + 1;
+    const currentYear = now.getFullYear();
+    const currentMonthStr = String(currentMonth).padStart(2, '0');
+    const currentStartDate = `${currentYear}-${currentMonthStr}-01`;
+    const currentExpenseDate = `${currentYear}-${currentMonthStr}-02`;
+
     // Current setup:
-    // We archive Sekar (id: 4) and Kumar (id: 6) as moved out in Nov 2026
-    await request('PATCH', '/api/members/6/archive', { move_out_date: '2026-11-01' });
+    // We archive Sekar (id: 4) and Kumar (id: 6) as moved out
+    await request('PATCH', '/api/members/6/archive', { move_out_date: currentStartDate });
     
     // Add second new member Dinesh
-    await request('POST', '/api/members', { name: 'Dinesh', move_in_date: '2026-11-01' });
+    await request('POST', '/api/members', { name: 'Dinesh', move_in_date: currentStartDate });
 
     // Active roster should now be: Gunal, Gopi, Sathish, Vishnu, Hemu, Kavin, Dinesh (7 active members)
     const activeRes = await request('GET', '/api/members/active');
     assert.strictEqual(activeRes.body.length, 7);
 
-    // Add November 2026 expense for Gunal: ₹3,500
+    // Add current month expense for Gunal: ₹3,500
     await request('POST', '/api/expenses', {
-      item_name: 'November Provisions',
+      item_name: 'Current Month Provisions',
       amount: 3500,
       member_name: 'Gunal',
-      purchase_date: '2026-11-05',
+      purchase_date: currentExpenseDate,
       notes: ''
     });
 
-    // 9. Current settlement calculation (November 2026)
-    const novSettlement = await request('GET', '/api/reports/settlement?month=11&year=2026');
-    assert.strictEqual(novSettlement.status, 200);
+    // 9. Current settlement calculation
+    const currentSettlement = await request('GET', `/api/reports/settlement?month=${currentMonth}&year=${currentYear}`);
+    assert.strictEqual(currentSettlement.status, 200);
 
     // Verify monthly rent remains 17380
-    assert.strictEqual(novSettlement.body.monthlyRent, 17380);
-    assert.strictEqual(novSettlement.body.totalSharedExpense, 3500);
-    assert.strictEqual(novSettlement.body.totalHouseExpense, 3500 + 17380); // 20,880
+    assert.strictEqual(currentSettlement.body.monthlyRent, 17380);
+    assert.strictEqual(currentSettlement.body.totalSharedExpense, 3500);
+    assert.strictEqual(currentSettlement.body.totalHouseExpense, 3500 + 17380); // 20,880
 
     // Equal split among the 7 active members: 20880 / 7 = 2982.857...
     const expectedShare = 20880 / 7;
-    assert.ok(Math.abs(novSettlement.body.perPersonShare - expectedShare) < 0.01);
+    assert.ok(Math.abs(currentSettlement.body.perPersonShare - expectedShare) < 0.01);
 
-    // Archived members (Sekar, Kumar) must NOT be charged rent in November
-    const sekarInNov = novSettlement.body.balances.find(b => b.member === 'Sekar');
-    assert.strictEqual(sekarInNov, undefined, 'Archived member Sekar should not be in active November rent split');
+    // Archived members (Sekar, Kumar) must NOT be charged rent in current month
+    const sekarInCurrent = currentSettlement.body.balances.find(b => b.member === 'Sekar');
+    assert.strictEqual(sekarInCurrent, undefined, 'Archived member Sekar should not be in active current rent split');
 
     // Active members (Kavin, Dinesh) MUST be in the active rent split
-    const kavinInNov = novSettlement.body.balances.find(b => b.member === 'Kavin');
-    assert.ok(kavinInNov, 'Active new member Kavin must be in November settlement');
-    assert.ok(Math.abs(kavinInNov.share - expectedShare) < 0.01);
+    const kavinInCurrent = currentSettlement.body.balances.find(b => b.member === 'Kavin');
+    assert.ok(kavinInCurrent, 'Active new member Kavin must be in current settlement');
+    assert.ok(Math.abs(kavinInCurrent.share - expectedShare) < 0.01);
   });
 
   it('Scenario 10: Verify monthly rent remains correct (₹17,380)', async () => {
@@ -471,8 +478,12 @@ describe('HomeSplit Member Management Automated Test Suite', () => {
   });
 
   it('Scenario 11: Verify all existing dashboard and analytics endpoints still work', async () => {
+    const now = new Date();
+    const currentMonth = now.getMonth() + 1;
+    const currentYear = now.getFullYear();
+
     // 1. Dashboard stats endpoint
-    const dashRes = await request('GET', '/api/reports/dashboard/Gunal?month=11&year=2026');
+    const dashRes = await request('GET', `/api/reports/dashboard/Gunal?month=${currentMonth}&year=${currentYear}`);
     assert.strictEqual(dashRes.status, 200);
     assert.strictEqual(dashRes.body.monthlyRent, 17380);
     assert.strictEqual(dashRes.body.memberTotalSpent, 3500);
@@ -480,10 +491,10 @@ describe('HomeSplit Member Management Automated Test Suite', () => {
     assert.ok(Array.isArray(dashRes.body.memberSpending));
 
     // 2. Monthly analytics endpoint
-    const analyticsRes = await request('GET', '/api/reports/monthly-analytics?month=11&year=2026');
+    const analyticsRes = await request('GET', `/api/reports/monthly-analytics?month=${currentMonth}&year=${currentYear}`);
     assert.strictEqual(analyticsRes.status, 200);
-    assert.strictEqual(analyticsRes.body.month, 11);
-    assert.strictEqual(analyticsRes.body.year, 2026);
+    assert.strictEqual(analyticsRes.body.month, currentMonth);
+    assert.strictEqual(analyticsRes.body.year, currentYear);
     assert.strictEqual(analyticsRes.body.totalAmount, 3500);
     assert.strictEqual(analyticsRes.body.count, 1);
   });
@@ -504,8 +515,11 @@ describe('HomeSplit Member Management Automated Test Suite', () => {
     assert.strictEqual(updateRes.body.member.name, 'Gunal S');
 
     // Check that expenses for Gunal are now associated with Gunal S
-    const expRes = await request('GET', '/api/expenses?month=11&year=2026');
-    const gunalExp = expRes.body.find(e => e.item_name === 'November Provisions');
+    const now = new Date();
+    const currentMonth = now.getMonth() + 1;
+    const currentYear = now.getFullYear();
+    const expRes = await request('GET', `/api/expenses?month=${currentMonth}&year=${currentYear}`);
+    const gunalExp = expRes.body.find(e => e.item_name === 'Current Month Provisions');
     assert.strictEqual(gunalExp.member_name, 'Gunal S');
   });
 
