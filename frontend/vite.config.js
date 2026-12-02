@@ -15,8 +15,8 @@ export default defineConfig({
       },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
       manifest: {
-        name: 'Shared Home Expense Tracker',
-        short_name: 'ExpenseTracker',
+        name: 'HomeSplit',
+        short_name: 'HomeSplit',
         description: 'Track and settle shared home expenses easily.',
         theme_color: '#ffffff',
         background_color: '#F5F5F7',

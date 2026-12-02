@@ -630,19 +630,27 @@ async function validateExpensePayload(body) {
 }
 
 // Frequent Items Helper & API (Protected)
+function normalizeItemGroupKey(raw) {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-_.'’]+/g, '');
+}
+
 function deriveFrequentItems(expenses, limit = 5) {
   if (!Array.isArray(expenses) || expenses.length === 0) return [];
   const counts = new Map();
   for (const exp of expenses) {
-    const raw = typeof exp?.item_name === 'string' ? exp.item_name.trim() : '';
+    const raw = typeof exp?.item_name === 'string' ? exp.item_name.trim().replace(/\s+/g, ' ') : '';
     if (!raw) continue;
-    const normalized = raw.toLowerCase();
+    const normalized = normalizeItemGroupKey(raw);
+    if (!normalized) continue;
     const existing = counts.get(normalized);
     if (existing) {
       existing.count += 1;
-      existing.latestId = Math.max(existing.latestId, Number(exp.id) || 0);
-      // Keep the most recent clean casing
-      if ((Number(exp.id) || 0) >= existing.latestId) {
+      const expId = Number(exp.id) || 0;
+      if (expId >= existing.latestId) {
+        existing.latestId = expId;
         existing.label = raw;
       }
     } else {

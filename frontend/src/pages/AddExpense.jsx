@@ -113,6 +113,15 @@ export default function AddExpense() {
     }
   };
 
+  const closeToPreviousOrHome = () => {
+    const hasInAppHistory = typeof window !== 'undefined' && (window.history.state?.idx ?? 0) > 0;
+    if (hasInAppHistory) {
+      navigate(-1);
+    } else {
+      navigate('/', { replace: true });
+    }
+  };
+
   const queryClient = useQueryClient();
 
   const submitExpense = async () => {
@@ -145,7 +154,7 @@ export default function AddExpense() {
         // Ignore BroadcastChannel errors
       }
 
-      navigate(-1);
+      closeToPreviousOrHome();
     } catch {
       triggerHaptic('error');
       toast.error('Failed to add expense');
@@ -183,7 +192,7 @@ export default function AddExpense() {
             aria-label="Close Add Expense"
             onClick={() => {
               triggerHaptic('light');
-              navigate(-1);
+              closeToPreviousOrHome();
             }}
             className="min-w-[44px] min-h-[44px] bg-apple-bg rounded-full flex items-center justify-center text-apple-text active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue"
           >

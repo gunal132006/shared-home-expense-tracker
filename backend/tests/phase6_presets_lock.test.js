@@ -151,11 +151,11 @@ describe('Phase 6: Frequent Items, Settled Month Lock & Math Preservation', () =
     assert.strictEqual(emptyRes.status, 200);
     assert.deepStrictEqual(emptyRes.body.items, []);
 
-    // Seed expenses with varied casing and frequencies
+    // Seed expenses with varied casing, spacing/punctuation, and frequencies
     const seed = [
       'milk', 'Milk', 'Milk', 'MILK',
-      'Peanut butter', 'peanut butter', 'Peanut butter',
-      'D mart', 'D mart',
+      'Peanut butter', 'peanut  butter', 'Peanut-butter',
+      'D mart', 'Dmart',
       'Vegetable', 'Vegetable',
       'Egg', 'Egg',
       'Soap', // 6th least frequent -> excluded from top 5
@@ -175,7 +175,8 @@ describe('Phase 6: Frequent Items, Settled Month Lock & Math Preservation', () =
     assert.strictEqual(res.status, 200);
     assert.strictEqual(res.body.items.length, 5);
     assert.strictEqual(res.body.items[0].toLowerCase(), 'milk');
-    assert.strictEqual(res.body.items[1].toLowerCase(), 'peanut butter');
+    assert.strictEqual(res.body.items[1].toLowerCase().replace(/[\s-]+/g, ''), 'peanutbutter');
+    assert.strictEqual(res.body.items.filter(i => i.toLowerCase().replace(/\s+/g, '') === 'dmart').length, 1);
     assert.ok(!res.body.items.some(i => i.toLowerCase() === 'soap'));
   });
 
