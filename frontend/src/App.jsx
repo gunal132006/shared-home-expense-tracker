@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
+import { Analytics } from '@vercel/analytics/react';
 import { Home, Plus, List, ArrowLeftRight, Settings, RefreshCw } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
@@ -440,6 +441,7 @@ function App() {
                 <Router>
                   <ScrollToTop scrollContainerRef={scrollContainerRef} />
                   <AppShell scrollContainerRef={scrollContainerRef} />
+                  <Analytics />
                 </Router>
               </MonthProvider>
             </MemberProvider>
