@@ -24,7 +24,7 @@ export default function MonthlySummary({ expenses, totalAmount }) {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.2, duration: 0.4 }}
-      className="grid grid-cols-2 gap-4 mb-8"
+      className="grid grid-cols-2 gap-4 mb-6"
     >
       <div className="apple-card !p-4 flex flex-col justify-center items-center text-center">
         <p className="text-xs font-bold text-apple-textMuted uppercase tracking-widest mb-1">Avg Per Day</p>

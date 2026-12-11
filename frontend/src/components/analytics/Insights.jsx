@@ -46,10 +46,10 @@ export default function Insights({ expenses, totalAmount, activeYear, activeMont
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ delay: 0.8, duration: 0.6 }}
-      className="mb-8"
+      className="min-w-0"
     >
-      <div className="flex items-center gap-2 mb-4">
-        <Lightbulb size={20} className="text-apple-blue" />
+      <div className="flex items-center gap-2 mb-3">
+        <Lightbulb size={20} className="text-apple-blue shrink-0" />
         <h3 className="text-xl font-bold text-apple-text tracking-tight">Key Insights</h3>
       </div>
       <div className="space-y-3">

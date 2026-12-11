@@ -18,17 +18,17 @@ export default function MemberContributionChart({ expenses, totalAmount }) {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.4, duration: 0.5 }}
-      className="mb-8"
+      className="min-w-0"
     >
-      <h3 className="text-xl font-bold text-apple-text tracking-tight mb-4">Top Contributors</h3>
+      <h3 className="text-xl font-bold text-apple-text tracking-tight mb-3">Top Contributors</h3>
       <div className="apple-card p-5 space-y-4">
         {memberStats.map((member, index) => {
           const percentage = totalAmount > 0 ? (member.amount / totalAmount) * 100 : 0;
           return (
-            <div key={member.name} className="w-full">
-              <div className="flex justify-between items-end mb-2">
-                <span className="font-bold text-apple-text">{member.name}</span>
-                <span className="text-sm font-bold text-apple-textMuted">₹{member.amount.toLocaleString('en-IN')}</span>
+            <div key={member.name} className="w-full min-w-0">
+              <div className="flex justify-between items-end gap-2 mb-2">
+                <span className="font-bold text-apple-text truncate">{member.name}</span>
+                <span className="text-sm font-bold text-apple-textMuted shrink-0">₹{member.amount.toLocaleString('en-IN')}</span>
               </div>
               <div className="h-3 w-full bg-apple-bg rounded-full overflow-hidden">
                 <motion.div 
