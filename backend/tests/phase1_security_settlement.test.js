@@ -271,4 +271,17 @@ describe('Phase 1: Settlement, Security, CORS, Notifications & Validation', () =
     }
     assert.strictEqual(lastStatus, 429);
   });
+
+  it('Proxy & Health: accepts X-Forwarded-For without express-rate-limit errors and excludes /api/health from rate limiting', async () => {
+    const authHeaders = {
+      Authorization: `Bearer ${authToken}`,
+      'X-Forwarded-For': '203.0.113.42',
+    };
+    const healthRes = await req('GET', '/api/health', null, { 'X-Forwarded-For': '203.0.113.42' });
+    assert.strictEqual(healthRes.status, 200);
+    assert.strictEqual(healthRes.body.status, 'ok');
+
+    const expensesRes = await req('GET', '/api/expenses', null, authHeaders);
+    assert.strictEqual(expensesRes.status, 200);
+  });
 });

@@ -28,6 +28,10 @@ if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
 const app = express();
 const port = process.env.PORT || 5000;
 
+// Render sits behind a single reverse proxy hop; required so express-rate-limit
+// reads client IPs from X-Forwarded-For without throwing ERR_ERL_UNEXPECTED_X_FORWARDED_FOR.
+app.set('trust proxy', 1);
+
 // Security Middlewares
 app.use(helmet());
 app.use(compression());
@@ -43,9 +47,10 @@ app.use(express.json({ limit: '100kb' }));
 // Rate Limiting
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 200, // Limit each IP to 200 requests per window
+  max: 500, // Accommodate all 7 roommates sharing a household Wi-Fi IP
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => req.path === '/health' || req.originalUrl === '/api/health',
 });
 app.use('/api/', apiLimiter);
 
